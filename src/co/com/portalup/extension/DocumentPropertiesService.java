@@ -187,7 +187,7 @@ public class DocumentPropertiesService extends PluginService {
 					repositoryId.length() == 0 ? null : p8Reader(callbacks, repositoryId),
 					downloadUrl.length() == 0 ? null
 							: httpDownloader(downloadUrl, PluginConfiguration.get(config, PluginConfiguration.S3_API_KEY)),
-					composer(config));
+					composer(config, logger));
 			Object error = result.get("data") instanceof JSONObject ? ((JSONObject) result.get("data")).get("fileError") : null;
 			if (error != null) {
 				logger.logWarning(this, "execute", "Contenido S3 no disponible: " + error);
@@ -205,7 +205,7 @@ public class DocumentPropertiesService extends PluginService {
 	 * S3Composer si están configurados el servicio de composición y las credenciales de Azure; si no, null. Es otro
 	 * servicio que el de descarga de file_key (S3_DOWNLOAD_URL), aunque comparta la URL base.
 	 */
-	private static DocumentComposer composer(JSONObject config) {
+	private static DocumentComposer composer(JSONObject config, PluginLogger logger) {
 		String url = PluginConfiguration.get(config, PluginConfiguration.COMPOSE_URL);
 		String apiKey = PluginConfiguration.get(config, PluginConfiguration.COMPOSE_API_KEY);
 		String tokenUrl = PluginConfiguration.get(config, PluginConfiguration.AZURE_TOKEN_URL);
@@ -217,7 +217,7 @@ public class DocumentPropertiesService extends PluginService {
 			return null;
 		}
 		return new S3Composer(url, apiKey, new AzureTokenProvider(tokenUrl, clientId, clientSecret, resource),
-				PluginConfiguration.getComposeTimeoutSeconds(config));
+				PluginConfiguration.getComposeTimeoutSeconds(config), logger);
 	}
 
 	/**

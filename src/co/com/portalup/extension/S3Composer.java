@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.ibm.ecm.extension.PluginLogger;
 import com.ibm.json.java.JSONArray;
 import com.ibm.json.java.JSONObject;
 
@@ -64,12 +65,15 @@ final class S3Composer implements DocumentPropertiesService.DocumentComposer {
 	private final String apiKey;
 	private final AzureTokenProvider tokens;
 	private final int timeoutSeconds;
+	/** Puede ser null (pruebas). */
+	private final PluginLogger logger;
 
-	S3Composer(String url, String apiKey, AzureTokenProvider tokens, int timeoutSeconds) {
+	S3Composer(String url, String apiKey, AzureTokenProvider tokens, int timeoutSeconds, PluginLogger logger) {
 		this.url = url;
 		this.apiKey = apiKey;
 		this.tokens = tokens;
 		this.timeoutSeconds = timeoutSeconds;
+		this.logger = logger;
 	}
 
 	public ComposedDocument compose(String storageName, List<String> objects, String documentId)
@@ -88,8 +92,24 @@ final class S3Composer implements DocumentPropertiesService.DocumentComposer {
 				tokens.invalidate();
 				response = post(body, tokens.getToken());
 			}
-			return parse(response.status, response.body);
+			// Sin cabeceras: llevan el token y la API key. El body de la respuesta no tiene secretos (la URL prefirmada vence en minutos).
+			String trace = "POST " + url + " body=" + body + " -> HTTP " + response.status + " " + response.body;
+			try {
+				ComposedDocument composed = parse(response.status, response.body);
+				if (logger != null) {
+					logger.logDebug(this, "compose", trace);
+				}
+				return composed;
+			} catch (IOException e) {
+				if (logger != null) {
+					logger.logWarning(this, "compose", trace);
+				}
+				throw e;
+			}
 		} catch (SocketTimeoutException e) {
+			if (logger != null) {
+				logger.logWarning(this, "compose", "POST " + url + " body=" + body + " -> sin respuesta en " + timeoutSeconds + " s");
+			}
 			throw new ComposePendingException(timeoutSeconds);
 		}
 	}
