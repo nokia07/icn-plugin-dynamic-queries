@@ -30,6 +30,29 @@ function(Deferred, xhr) {
 			return send("GET", "/me/identity");
 		},
 
+		/**
+		 * Lo que el usuario puede usar en "Consultas" (seguridad por proyecto): la forma de listProjectQueryCompose, solo
+		 * con los proyectos que tienen al usuario o uno de sus grupos y sus consultas activas. Abierto a todos.
+		 */
+		listAccessibleProjects: function() {
+			return send("GET", "/me/projects");
+		},
+
+		/** Grupos y usuarios del proyecto: [ { id, type: "USER" | "GROUP", name, displayName, status, createdAt, createdBy } ]. */
+		getProjectPrincipals: function(projectId) {
+			return send("GET", "/project/" + encodeURIComponent(projectId) + "/principals");
+		},
+
+		/** Reemplaza la lista: principals [ { type, name, displayName, status? } ] (vacía = nadie lo ve en "Consultas"). */
+		setProjectPrincipals: function(projectId, principals) {
+			return send("PUT", "/project/" + encodeURIComponent(projectId) + "/principals", { principals: principals });
+		},
+
+		/** Usuarios o grupos (type "USER" | "GROUP") del directorio de WebSphere que contienen text: [ { type, name, displayName } ]. */
+		searchDirectory: function(type, text) {
+			return send("GET", "/directory/search?type=" + encodeURIComponent(type) + "&q=" + encodeURIComponent(text));
+		},
+
 		/** Proyectos { id, name, description, status, createdAt }; status opcional: "ACTIVE" | "INACTIVE". */
 		listProjects: function(status) {
 			return send("GET", "/project" + (status ? "?status=" + encodeURIComponent(status) : ""));

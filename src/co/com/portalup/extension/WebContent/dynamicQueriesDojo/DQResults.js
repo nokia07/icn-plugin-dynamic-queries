@@ -305,7 +305,8 @@ function(declare,
 				// Para las listas de opciones de los comodines; si no está en el escritorio, los campos son de texto.
 				this._repository = Desktop.getRepository(settings.repositoryId) || null;
 				this._attributeDefinitions = {};
-				return DqApiClient.listProjectQueryCompose();
+				// Solo los proyectos del usuario (seguridad por proyecto); los diseñadores ven todo solo en el diseñador.
+				return DqApiClient.listAccessibleProjects();
 			})).then(lang.hitch(this, function(projects) {
 				var selected = keep ? this.projectField.get("value") : "";
 				this._projects = {};
@@ -596,7 +597,7 @@ function(declare,
 			this._showLoading(true);
 			this.searchButton.set("disabled", true);
 			this._setMessage("");
-			ExecuteQueriesClient.execute(queries).then(lang.hitch(this, function(data) {
+			ExecuteQueriesClient.execute(entry.project.id, queries).then(lang.hitch(this, function(data) {
 				this._showLoading(false);
 				this.searchButton.set("disabled", false);
 				data.failures = failures.concat(data.failures || []);

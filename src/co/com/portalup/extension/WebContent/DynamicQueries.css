@@ -261,6 +261,92 @@
 	justify-content: flex-end;
 }
 
+/* Seguridad del proyecto (grupos y usuarios que lo ven en Consultas) */
+.dqProjectsDialog .dqProjectsSecurity {
+	margin: 8px 0;
+	padding-top: 8px;
+	border-top: 1px solid #e0e0e0;
+}
+
+.dqProjectsDialog .dqProjectsSecurityTitle {
+	margin-bottom: 6px;
+	font-weight: 600;
+}
+
+.dqProjectsDialog .dqProjectsSecuritySearch {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.dqProjectsDialog .dqProjectsSecurityResults,
+.dqProjectsDialog .dqProjectsSecurityList {
+	margin: 6px 0 0;
+	padding: 0;
+	list-style: none;
+	max-height: 140px;
+	overflow: auto;
+}
+
+.dqProjectsDialog .dqProjectsSecurityResults {
+	border: 1px solid #c6c6c6;
+	background: #f4f4f4;
+}
+
+.dqProjectsDialog .dqProjectsSecurityResults li,
+.dqProjectsDialog .dqProjectsSecurityList li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 6px;
+	border-bottom: 1px solid #e0e0e0;
+}
+
+.dqProjectsDialog .dqPrincipalType {
+	flex: none;
+	width: 56px;
+	padding: 1px 4px;
+	border-radius: 2px;
+	background: #e0e0e0;
+	font-size: 11px;
+	text-align: center;
+}
+
+.dqProjectsDialog .dqPrincipalText {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.dqProjectsDialog .dqPrincipalName {
+	display: block;
+}
+
+.dqProjectsDialog .dqPrincipalDn {
+	display: block;
+	overflow: hidden;
+	color: #6f6f6f;
+	font-size: 11px;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.dqProjectsDialog .dqPrincipalInactive {
+	color: #a2191f;
+	font-size: 11px;
+}
+
+.dqProjectsDialog .dqPrincipalButton {
+	flex: none;
+	cursor: pointer;
+}
+
+.dqProjectsDialog .dqProjectsSecurityNote,
+.dqProjectsDialog .dqProjectsSecurityInfo {
+	padding: 6px;
+	color: #525252;
+}
+
 /* Ruta de agrupación y nombre del documento: una línea, ampliable hacia abajo (el template de ICN trae resize: none). */
 .dqSaveQueryDialog .dqConfigText {
 	width: 480px;

@@ -72,6 +72,27 @@ final class Http {
 		}
 	}
 
+	/** GET con cabeceras (p. ej. Cookie); como post, devuelve cualquier estado HTTP en Response. */
+	static Response get(String url, Map<String, String> headers, int connectMs, int readMs) throws IOException {
+		HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+		try {
+			connection.setRequestMethod("GET");
+			connection.setConnectTimeout(connectMs);
+			connection.setReadTimeout(readMs);
+			connection.setRequestProperty("Accept", "application/json");
+			if (headers != null) {
+				for (Map.Entry<String, String> header : headers.entrySet()) {
+					connection.setRequestProperty(header.getKey(), header.getValue());
+				}
+			}
+			int status = connection.getResponseCode();
+			InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+			return new Response(status, input == null ? "" : read(input));
+		} finally {
+			connection.disconnect();
+		}
+	}
+
 	/**
 	 * GET de un archivo binario (p. ej. una URL prefirmada de S3), hasta maxBytes; IOException si la respuesta no es 2xx
 	 * o pasa el límite.
