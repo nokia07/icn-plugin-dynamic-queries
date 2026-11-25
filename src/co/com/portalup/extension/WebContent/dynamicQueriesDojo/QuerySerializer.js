@@ -125,6 +125,18 @@ function(array, SearchTemplate) {
 		});
 	}
 
+	// Copia superficial de un objeto con criteria reemplazado.
+	function withCriteria(node, criteria) {
+		var copy = {};
+		for (var key in node) {
+			if (node.hasOwnProperty(key)) {
+				copy[key] = node[key];
+			}
+		}
+		copy.criteria = criteria;
+		return copy;
+	}
+
 	// Ruta de agrupación o patrón del nombre: cada # debe ser parte de una propiedad del documento #NombreSimbolico#.
 	function validateProperties(text) {
 		if (text.replace(/#[A-Za-z_][A-Za-z0-9_]*#/g, "").indexOf("#") >= 0) {
@@ -195,6 +207,9 @@ function(array, SearchTemplate) {
 					errors.push("“" + label + "”: el orden del comodín #" + parameter + " debe ser un entero mayor que 0.");
 				}
 				condition.parameterOrder = wildcard.order;
+			}
+			if (wildcard.optional) {
+				condition.parameterOptional = true;
 			}
 		} else if (context.keepLabels) {
 			condition.label = node.name;
@@ -526,6 +541,9 @@ function(array, SearchTemplate) {
 					if (entry.condition.parameterOrder !== undefined) {
 						wildcards[entry.key].order = entry.condition.parameterOrder;
 					}
+					if (entry.condition.parameterOptional) {
+						wildcards[entry.key].optional = true;
+					}
 				}
 			});
 			return wildcards;
@@ -563,6 +581,9 @@ function(array, SearchTemplate) {
 					});
 					if (condition.parameterOrder !== undefined) {
 						parameters[parameters.length - 1].order = condition.parameterOrder;
+					}
+					if (condition.parameterOptional) {
+						parameters[parameters.length - 1].optional = true;
 					}
 				}
 			}, {});
@@ -656,6 +677,9 @@ function(array, SearchTemplate) {
 						if (parameter.order !== undefined) {
 							parameters[parameters.length - 1].order = parameter.order;
 						}
+						if (parameter.optional) {
+							parameters[parameters.length - 1].optional = true;
+						}
 					}
 				});
 				return parameters;
@@ -667,6 +691,28 @@ function(array, SearchTemplate) {
 				}
 			});
 			return parameters;
+		},
+
+		/**
+		 * Copia de la definición sin las condiciones de los comodines names ({ nombre: true }) ni los grupos que quedan
+		 * vacíos: un comodín opcional que no se llenó no filtra la consulta.
+		 */
+		withoutParameters: function(definition, names) {
+			var prune = function(nodes) {
+				var kept = [];
+				array.forEach(nodes || [], function(node) {
+					if (node.type === "group") {
+						var criteria = prune(node.criteria);
+						if (criteria.length) {
+							kept.push(withCriteria(node, criteria));
+						}
+					} else if (!(node.parameter && names[node.parameter])) {
+						kept.push(node);
+					}
+				});
+				return kept;
+			};
+			return withCriteria(definition, prune(definition.criteria));
 		},
 
 		/**

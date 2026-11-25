@@ -112,6 +112,7 @@ function(declare,
 	// (como #NroIdentificacion en las de la consulta general); el rótulo y el tipo son los de la primera. sources son
 	// las { className, property } de todas, donde se busca la lista de opciones. Ordenados por el orden que les dio el
 	// diseñador (el menor si el comodín está en varias consultas); los que no tienen, al final en el orden en que aparecen.
+	// Un comodín es opcional solo si lo es en todas las consultas que lo tienen.
 	function projectParameters(queries) {
 		var parameters = [];
 		var byName = {};
@@ -121,8 +122,13 @@ function(declare,
 				if (!merged) {
 					merged = byName[parameter.name] = lang.mixin({ sources: [] }, parameter);
 					parameters.push(merged);
-				} else if (parameter.order !== undefined && (merged.order === undefined || parameter.order < merged.order)) {
-					merged.order = parameter.order;
+				} else {
+					if (parameter.order !== undefined && (merged.order === undefined || parameter.order < merged.order)) {
+						merged.order = parameter.order;
+					}
+					if (!parameter.optional) {
+						delete merged.optional;
+					}
 				}
 				if (parameter.className && parameter.property) {
 					merged.sources.push({ className: parameter.className, property: parameter.property });
@@ -263,6 +269,11 @@ function(declare,
 				this._sessionLoaded = true;
 				this.loadContent();
 			}
+			// Al volver al panel se releen los proyectos, para ver lo que el diseñador cambió sin recargar el navegador.
+			if (user && this.selected && !this._wasSelected && this._projectsReady && !this._loadingProjects) {
+				this._loadProjects(true);
+			}
+			this._wasSelected = this.selected;
 		},
 
 		_resetSession: function() {
@@ -270,6 +281,7 @@ function(declare,
 			this._revokeDetachedUrl();
 			this._sessionLoaded = false;
 			this.isLoaded = false;
+			this._projectsReady = false;
 			this._projects = {};
 			this.projectField.set("options", []);
 			this.projectField.set("disabled", true);
@@ -280,16 +292,23 @@ function(declare,
 		},
 
 		// Proyectos activos con al menos una consulta activa (la consulta y su asociación), del microservicio de DQ.
-		_loadProjects: function() {
-			this._projects = {};
-			this._setMessage("Cargando proyectos...");
-			SettingsClient.getSettings().then(lang.hitch(this, function(settings) {
+		// keep (al buscar o al volver al panel): conserva el proyecto elegido y, si sus comodines no cambiaron, los campos
+		// con lo que el usuario escribió. Se resuelve con true si cargó.
+		_loadProjects: function(keep) {
+			if (!keep) {
+				this._projects = {};
+				this._setMessage("Cargando proyectos...");
+			}
+			this._loadingProjects = true;
+			return SettingsClient.getSettings().then(lang.hitch(this, function(settings) {
 				DqApiClient.baseUrl = settings.projectsApiUrl || "";
 				// Para las listas de opciones de los comodines; si no está en el escritorio, los campos son de texto.
 				this._repository = Desktop.getRepository(settings.repositoryId) || null;
 				this._attributeDefinitions = {};
 				return DqApiClient.listProjectQueryCompose();
 			})).then(lang.hitch(this, function(projects) {
+				var selected = keep ? this.projectField.get("value") : "";
+				this._projects = {};
 				var options = [];
 				array.forEach(array.filter(projects || [], isActive).sort(byName), lang.hitch(this, function(project) {
 					var queries = array.filter(project.queries || [], function(query) {
@@ -300,24 +319,44 @@ function(declare,
 						options.push({ label: project.name, value: String(project.id) });
 					}
 				}));
+				if (!this._projects[selected]) {
+					selected = "";
+				}
 				this.projectField.set("options", [ { label: "Seleccione un proyecto", value: "" } ].concat(options));
-				this.projectField.set("value", "");
+				this.projectField.set("value", selected);
 				this.projectField.set("disabled", options.length === 0);
-				this._onProjectChange("");
-				this._setMessage(options.length ? "" : "No hay proyectos activos con consultas activas.");
+				this._loadingProjects = false;
+				this._projectsReady = true;
+				this._onProjectChange(selected);
+				if (!selected) {
+					this._setMessage(options.length ? "" : "No hay proyectos activos con consultas activas.");
+				}
+				return true;
 			}), lang.hitch(this, function(error) {
+				this._loadingProjects = false;
+				if (keep) {
+					// Un refresco fallido no borra lo que ya hay: se sigue con las consultas cargadas.
+					console.error("DQResults: no se pudieron refrescar los proyectos", error);
+					return false;
+				}
 				// Se reintenta la próxima vez que se abra el feature.
 				this.isLoaded = false;
 				this._setMessage("No se pudieron cargar los proyectos: " + error.message, true);
+				return false;
 			}));
 		},
 
 		// Arma el formulario con los comodines de las consultas del proyecto elegido; antes busca las listas de opciones
 		// de sus propiedades.
 		_onProjectChange: function(projectId) {
+			var entry = this._projects && this._projects[projectId];
+			// Mismo proyecto con los mismos comodines (un refresco): se dejan los campos y los resultados.
+			var fieldsKey = entry ? projectId + "|" + JSON.stringify(projectParameters(entry.queries)) : null;
+			if (fieldsKey && fieldsKey === this._fieldsKey) {
+				return;
+			}
 			this._destroyFields();
 			this._clearScreen();
-			var entry = this._projects && this._projects[projectId];
 			this.searchButton.set("disabled", true);
 			// Si el usuario cambia de proyecto mientras se buscan las listas, solo vale la última elección.
 			var request = this._fieldsRequest = (this._fieldsRequest || 0) + 1;
@@ -340,6 +379,7 @@ function(declare,
 		},
 
 		_buildFields: function(entry, parameters, choices) {
+			this._fieldsKey = this.projectField.get("value") + "|" + JSON.stringify(projectParameters(entry.queries));
 			array.forEach(parameters, lang.hitch(this, function(parameter, i) {
 				var item = domConstruct.create("div", { "class": "dqResultsSearchItem" }, this.parametersNode);
 				var widget = choices[i] ? this._createChoiceField(parameter, choices[i]) : this._createField(parameter);
@@ -356,7 +396,9 @@ function(declare,
 			}));
 			this.searchButton.set("disabled", false);
 			var count = entry.queries.length;
-			this._setMessage(count + (count === 1 ? " consulta" : " consultas") +
+			var note = this._fieldsNote || "";
+			this._fieldsNote = "";
+			this._setMessage(note + count + (count === 1 ? " consulta" : " consultas") +
 				(this._fields.length ? "; llene los campos y pulse Buscar." : " sin comodines; pulse Buscar."));
 		},
 
@@ -419,20 +461,21 @@ function(declare,
 			return this._attributeDefinitions[className];
 		},
 
-		// Lista desplegable con las opciones de la lista de P8; la primera, vacía, obliga a elegir una.
+		// Lista desplegable con las opciones de la lista de P8; la primera, vacía, obliga a elegir una (si es opcional,
+		// deja el campo sin filtro).
 		_createChoiceField: function(parameter, options) {
 			return new Select({
 				id: this.id + "_param_" + parameter.name,
-				required: true,
+				required: !parameter.optional,
 				maxHeight: 300,
 				"class": "dqResultsSearchField",
-				options: [ { label: "Seleccione…", value: "" } ].concat(options)
+				options: [ { label: parameter.optional ? "(Cualquiera)" : "Seleccione…", value: "" } ].concat(options)
 			});
 		},
 
-		// Campo del comodín según su tipo; todos son obligatorios porque todas las consultas del proyecto se ejecutan.
+		// Campo del comodín según su tipo; obligatorio salvo que el diseñador lo marcara opcional en todas las consultas.
 		_createField: function(parameter) {
-			var props = { id: this.id + "_param_" + parameter.name, required: true, "class": "dqResultsSearchField" };
+			var props = { id: this.id + "_param_" + parameter.name, required: !parameter.optional, "class": "dqResultsSearchField" };
 			switch (parameter.dataType) {
 			case "INTEGER":
 				return new NumberTextBox(lang.mixin(props, { constraints: { places: 0 } }));
@@ -441,7 +484,8 @@ function(declare,
 			case "DATETIME":
 				return new DateTextBox(props);
 			case "BOOLEAN":
-				return new Select(lang.mixin(props, { options: [ { label: "Sí", value: "true" }, { label: "No", value: "false" } ] }));
+				return new Select(lang.mixin(props, { options: (parameter.optional ? [ { label: "(Cualquiera)", value: "" } ] : [])
+					.concat([ { label: "Sí", value: "true" }, { label: "No", value: "false" } ]) }));
 			case "STRING":
 				return new ValidationTextBox(lang.mixin(props, { trim: true }));
 			default:
@@ -459,6 +503,7 @@ function(declare,
 				field.widget.destroyRecursive();
 			});
 			this._fields = [];
+			this._fieldsKey = null;
 			if (this.parametersNode) {
 				domConstruct.empty(this.parametersNode);
 			}
@@ -474,7 +519,8 @@ function(declare,
 		// Buscar: reemplaza los comodines en el CE SQL de cada consulta del proyecto y las ejecuta; los documentos llegan
 		// agrupados en las carpetas de la ruta de agrupación de cada consulta.
 		_onSearch: function() {
-			var entry = this._projects && this._projects[this.projectField.get("value")];
+			var projectId = this.projectField.get("value");
+			var entry = this._projects && this._projects[projectId];
 			if (!entry || this.searchButton.get("disabled")) {
 				return;
 			}
@@ -486,16 +532,56 @@ function(declare,
 					this._setMessage("Llene correctamente “" + this._fields[i].parameter.label + "”.", true);
 					return;
 				}
-				values[this._fields[i].parameter.name] = widget.get("value");
+				var value = widget.get("value");
+				// Opcional sin llenar: su condición no se tiene en cuenta (ver _execute).
+				if (value !== "" && value !== null && value !== undefined && !(typeof value === "number" && isNaN(value))) {
+					values[this._fields[i].parameter.name] = value;
+				}
 			}
 
+			// Las consultas se releen antes de ejecutarlas: el diseñador pudo cambiarlas después de cargar el panel.
+			var fieldsKey = this._fieldsKey;
+			this.searchButton.set("disabled", true);
+			this._setMessage("Actualizando consultas...");
+			this._loadProjects(true).then(lang.hitch(this, function() {
+				var current = this._projects[this.projectField.get("value")];
+				if (!current) {
+					this._setMessage("El proyecto ya no está disponible: elija otro.", true);
+				} else if (this._fieldsKey !== fieldsKey) {
+					// Cambiaron los comodines: _onProjectChange rehízo los campos y hay que llenarlos de nuevo.
+					this._fieldsNote = "Las consultas del proyecto cambiaron. ";
+				} else {
+					this._execute(current, values);
+				}
+			}));
+		},
+
+		_execute: function(entry, values) {
 			var queries = [];
 			var failures = [];
 			array.forEach(entry.queries, function(query) {
 				try {
+					var parameters = QuerySerializer.getQueryParameters(query);
+					var cesql = query.cesql || "";
+					// Los comodines opcionales vacíos salen de la consulta: se rearma el CE SQL de la definición sin ellos
+					// (solo las consultas con definición en config tienen comodines opcionales).
+					var empty = {};
+					var hasEmpty = false;
+					array.forEach(parameters, function(parameter) {
+						if (parameter.optional && !values.hasOwnProperty(parameter.name)) {
+							empty[parameter.name] = hasEmpty = true;
+						}
+					});
+					if (hasEmpty) {
+						var definition = QuerySerializer.withoutParameters(JSON.parse(query.config), empty);
+						if (!definition.criteria.length) {
+							throw new Error("sin condiciones: llene al menos uno de sus campos.");
+						}
+						cesql = QuerySerializer.toCeSql(definition);
+					}
 					queries.push({
 						name: query.name,
-						cesql: QuerySerializer.fillParameters(query.cesql || "", QuerySerializer.getQueryParameters(query), values),
+						cesql: QuerySerializer.fillParameters(cesql, parameters, values),
 						config: query.projectQueryConfig || ""
 					});
 				} catch (e) {
@@ -503,6 +589,7 @@ function(declare,
 				}
 			});
 			if (!queries.length) {
+				this.searchButton.set("disabled", false);
 				this._showResults({ tree: [], failures: failures, truncated: [] });
 				return;
 			}

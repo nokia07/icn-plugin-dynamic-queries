@@ -3,6 +3,7 @@ define([
 	"dojo/_base/lang",
 	"dojo/_base/array",
 	"dojo/aspect",
+	"dojo/Deferred",
 	"dojo/dom-class",
 	"dojo/dom-construct",
 	"dijit/Dialog",
@@ -10,12 +11,23 @@ define([
 	"ecm/widget/search/SearchBuilder",
 	"ecm/widget/search/BasicSearchDefinition",
 	"ecm/widget/listView/modules/Toolbar2",
+	"ecm/widget/dialog/ConfirmationDialog",
+	"dynamicQueriesDojo/DqApiClient",
 	"dynamicQueriesDojo/QuerySerializer",
 	"dynamicQueriesDojo/SaveQueryDialog",
 	"dynamicQueriesDojo/ParametersDialog"
 ],
-function(declare, lang, array, aspect, domClass, domConstruct, Dialog, Button, SearchBuilder, BasicSearchDefinition,
-		Toolbar2, QuerySerializer, SaveQueryDialog, ParametersDialog) {
+function(declare, lang, array, aspect, Deferred, domClass, domConstruct, Dialog, Button, SearchBuilder, BasicSearchDefinition,
+		Toolbar2, ConfirmationDialog, DqApiClient, QuerySerializer, SaveQueryDialog, ParametersDialog) {
+
+	// Comodines iguales: { clave: { name, order, optional } } con las mismas claves, nombres, órdenes y opcionalidad.
+	function sameParameters(a, b) {
+		var keysA = Object.keys(a || {});
+		return keysA.length === Object.keys(b || {}).length && array.every(keysA, function(key) {
+			return b[key] && b[key].name === a[key].name && b[key].order === a[key].order &&
+				!b[key].optional === !a[key].optional;
+		});
+	}
 
 	// ICN ignora la clase de una búsqueda nueva (isNew(), id "NewSearch_…"): _initContentClassSelector elige la primera
 	// del árbol (Document) y, aunque mantiene las condiciones, la consulta reabierta queda sobre otra clase. Elegir la
@@ -255,12 +267,59 @@ function(declare, lang, array, aspect, domClass, domConstruct, Dialog, Button, S
 			var dialog = new ParametersDialog({
 				// Con los nombres visibles de las condiciones, que la definición que se guarda no lleva.
 				definition: QuerySerializer.serialize(this.searchDefinition, this.repository, this.parameters, true).definition,
-				parameters: this.parameters
+				parameters: this.parameters,
+				onApply: lang.hitch(this, this._applyParameters)
 			});
-			dialog.own(dialog.on("apply", lang.hitch(this, this._setParameters)), dialog.on("hide", function() {
+			dialog.own(dialog.on("hide", function() {
 				dialog.destroyRecursive();
 			}));
 			dialog.show();
+		},
+
+		/**
+		 * Aplicar en "Comodines". En una consulta guardada, si cambiaron, pide confirmación y la guarda con ellos (tal como
+		 * está ahora en el diseñador); una nueva los toma y se guardan con "Guardar consulta". Devuelve true (cerrar el
+		 * diálogo) o una promesa: true al guardar, rechazada con el error; si el usuario cancela no se resuelve y el
+		 * diálogo sigue abierto con lo que eligió.
+		 */
+		_applyParameters: function(parameters) {
+			if (!this.savedQuery || !this.savedQuery.id || sameParameters(this.parameters, parameters)) {
+				this._setParameters(parameters);
+				return true;
+			}
+			var deferred = new Deferred();
+			var body;
+			try {
+				var result = QuerySerializer.serialize(this.searchDefinition, this.repository, parameters);
+				if (result.errors.length) {
+					throw new Error("La consulta todavía no es válida: " + result.errors.join(" "));
+				}
+				body = {
+					name: this.savedQuery.name,
+					cesql: QuerySerializer.toCeSql(result.definition),
+					config: JSON.stringify(result.definition),
+					status: this.savedQuery.status
+				};
+			} catch (e) {
+				deferred.reject({ message: e.message });
+				return deferred.promise;
+			}
+			var dialog = new ConfirmationDialog({
+				text: "¿Guardar los cambios en los comodines de la consulta \u201c" + this.savedQuery.name + "\u201d? Se " +
+					"guarda la consulta tal como está ahora en el diseñador.",
+				buttonLabel: "Guardar",
+				onExecute: lang.hitch(this, function() {
+					DqApiClient.updateQuery(this.savedQuery.id, body).then(lang.hitch(this, function(saved) {
+						this._setParameters(parameters);
+						this._onQuerySaved(saved);
+						deferred.resolve(true);
+					}), function(error) {
+						deferred.reject(error);
+					});
+				})
+			});
+			dialog.show();
+			return deferred.promise;
 		},
 
 		_showSaveDialog: function() {

@@ -154,7 +154,7 @@ function(declare, lang, array, domClass, domConstruct, on, when, Select, SimpleT
 				domConstruct.create("td", {
 					"class": "propertyRowValue",
 					textContent: array.map(parameters, function(parameter) {
-						return "#" + parameter.name + " (" + parameter.label + ")";
+						return "#" + parameter.name + " (" + parameter.label + (parameter.optional ? ", opcional" : "") + ")";
 					}).join(", ")
 				}, parametersRow);
 			}
