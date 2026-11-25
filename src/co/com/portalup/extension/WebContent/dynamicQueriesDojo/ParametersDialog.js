@@ -62,7 +62,7 @@ function(declare, lang, array, domClass, domConstruct, when, CheckBox, NumberTex
 		postCreate: function() {
 			this.inherited(arguments);
 			domClass.add(this.domNode, "dqParametersDialog");
-			this.setTitle("Comodines");
+			this.setTitle("Campos de búsqueda");
 			this._rows = [];
 
 			var conditions = QuerySerializer.getConditions(this.definition);
@@ -71,7 +71,7 @@ function(declare, lang, array, domClass, domConstruct, when, CheckBox, NumberTex
 				"class": "dqParametersIntro",
 				textContent: "Marque las condiciones cuyo valor se pedirá al ejecutar la consulta guardada. En el CE SQL " +
 					"el valor se reemplaza por #Nombre; el valor actual queda como ejemplo para probar con Buscar. Orden es la " +
-					"posición del campo al ejecutar la consulta en Resultados de consultas (1 es el primero). Un comodín opcional " +
+					"posición del campo al ejecutar la consulta en Consultas (1 es el primero). Un campo de búsqueda opcional " +
 					"se puede dejar vacío al ejecutar: entonces su condición no se tiene en cuenta."
 			}, this.contentArea);
 			if (!conditions.length) {
@@ -81,7 +81,7 @@ function(declare, lang, array, domClass, domConstruct, when, CheckBox, NumberTex
 
 			var table = domConstruct.create("table", { "class": "dqParametersTable" }, this.contentArea);
 			var header = domConstruct.create("tr", null, domConstruct.create("thead", null, table));
-			array.forEach([ "Comodín", "Condición", "Nombre", "Orden", "Opcional" ], function(title) {
+			array.forEach([ "Campo de búsqueda", "Condición", "Nombre", "Orden", "Opcional" ], function(title) {
 				domConstruct.create("th", { textContent: title }, header);
 			});
 			var body = domConstruct.create("tbody", null, table);
@@ -110,7 +110,7 @@ function(declare, lang, array, domClass, domConstruct, when, CheckBox, NumberTex
 			if (!allowed) {
 				domConstruct.create("div", {
 					"class": "dqParametersNote",
-					textContent: "No admite comodín: use un operador de un solo valor."
+					textContent: "No admite campo de búsqueda: use un operador de un solo valor."
 				}, conditionCell);
 			}
 
@@ -180,7 +180,7 @@ function(declare, lang, array, domClass, domConstruct, when, CheckBox, NumberTex
 				if (!PARAMETER_NAME.test(name)) {
 					error = "El nombre “" + name + "” no es válido: empiece por una letra y use solo letras, números o _.";
 				} else if (used[name]) {
-					error = "El comodín #" + name + " está repetido; use nombres distintos.";
+					error = "El campo de búsqueda #" + name + " está repetido; use nombres distintos.";
 				} else if (!row.orderField.isValid() || !(order >= 1)) {
 					error = "El orden de #" + name + " debe ser un entero entre 1 y 999.";
 				} else if (usedOrders[order]) {

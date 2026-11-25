@@ -150,7 +150,7 @@ function(declare, lang, array, domClass, domConstruct, on, when, Select, SimpleT
 			var parameters = QuerySerializer.getParameters(this.query.definition);
 			if (parameters.length) {
 				var parametersRow = domConstruct.create("tr", null, table);
-				domConstruct.create("td", { "class": "propertyRowLabel", textContent: "Comodines:" }, parametersRow);
+				domConstruct.create("td", { "class": "propertyRowLabel", textContent: "Campos de búsqueda:" }, parametersRow);
 				domConstruct.create("td", {
 					"class": "propertyRowValue",
 					textContent: array.map(parameters, function(parameter) {

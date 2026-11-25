@@ -260,7 +260,7 @@ function(declare, lang, array, aspect, Deferred, domClass, domConstruct, Dialog,
 			for (var key in parameters) {
 				count++;
 			}
-			this._parametersButton.set("label", count ? "Comodines (" + count + ")" : "Comodines");
+			this._parametersButton.set("label", count ? "Campos de búsqueda (" + count + ")" : "Campos de búsqueda");
 		},
 
 		_showParametersDialog: function() {
@@ -305,7 +305,7 @@ function(declare, lang, array, aspect, Deferred, domClass, domConstruct, Dialog,
 				return deferred.promise;
 			}
 			var dialog = new ConfirmationDialog({
-				text: "¿Guardar los cambios en los comodines de la consulta \u201c" + this.savedQuery.name + "\u201d? Se " +
+				text: "¿Guardar los cambios en los campos de búsqueda de la consulta \u201c" + this.savedQuery.name + "\u201d? Se " +
 					"guarda la consulta tal como está ahora en el diseñador.",
 				buttonLabel: "Guardar",
 				onExecute: lang.hitch(this, function() {

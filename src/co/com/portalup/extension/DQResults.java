@@ -17,7 +17,7 @@ public class DQResults extends PluginFeature {
 	}
 
 	public String getName(Locale locale) {
-		return "Resultados de consultas";
+		return "Consultas";
 	}
 
 	public String getDescription(Locale locale) {
@@ -38,7 +38,7 @@ public class DQResults extends PluginFeature {
 	}
 
 	public String getFeatureIconTooltipText(Locale locale) {
-		return "Resultados de consultas";
+		return "Consultas";
 	}
 
 	public String getPopupWindowTooltipText(Locale locale) {

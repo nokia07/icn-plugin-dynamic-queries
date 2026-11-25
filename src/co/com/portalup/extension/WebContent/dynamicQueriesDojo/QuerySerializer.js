@@ -194,17 +194,17 @@ function(array, SearchTemplate) {
 		var parameter = wildcard && wildcard.name;
 		if (parameter) {
 			if (!PARAMETER_OPERATORS[operator] || !PARAMETER_DATA_TYPES[dataType]) {
-				errors.push("“" + label + "”: el comodín #" + parameter + " no admite este operador o tipo de dato; use una " +
+				errors.push("“" + label + "”: el campo de búsqueda #" + parameter + " no admite este operador o tipo de dato; use una " +
 					"condición de un solo valor (igual, distinto, mayor, menor, empieza, termina, contiene).");
 			} else if (!PARAMETER_NAME.test(parameter)) {
-				errors.push("“" + label + "”: el nombre del comodín “" + parameter + "” debe empezar por una letra y tener " +
+				errors.push("“" + label + "”: el nombre del campo de búsqueda “" + parameter + "” debe empezar por una letra y tener " +
 					"solo letras, números o _.");
 			}
 			condition.label = node.name;
 			condition.parameter = parameter;
 			if (wildcard.order !== undefined && wildcard.order !== null) {
 				if (!(wildcard.order >= 1 && wildcard.order % 1 === 0)) {
-					errors.push("“" + label + "”: el orden del comodín #" + parameter + " debe ser un entero mayor que 0.");
+					errors.push("“" + label + "”: el orden del campo de búsqueda #" + parameter + " debe ser un entero mayor que 0.");
 				}
 				condition.parameterOrder = wildcard.order;
 			}
@@ -501,7 +501,7 @@ function(array, SearchTemplate) {
 					return;
 				}
 				if (parameterNames[condition.parameter]) {
-					errors.push("El comodín #" + condition.parameter + " está en más de una condición; use nombres distintos.");
+					errors.push("El campo de búsqueda #" + condition.parameter + " está en más de una condición; use nombres distintos.");
 				}
 				parameterNames[condition.parameter] = true;
 			}, {});

@@ -297,7 +297,7 @@ function(declare,
 		_loadProjects: function(keep) {
 			if (!keep) {
 				this._projects = {};
-				this._setMessage("Cargando proyectos...");
+				this._setMessage("Cargando consultas...");
 			}
 			this._loadingProjects = true;
 			return SettingsClient.getSettings().then(lang.hitch(this, function(settings) {
@@ -322,14 +322,14 @@ function(declare,
 				if (!this._projects[selected]) {
 					selected = "";
 				}
-				this.projectField.set("options", [ { label: "Seleccione un proyecto", value: "" } ].concat(options));
+				this.projectField.set("options", [ { label: "Seleccione una consulta", value: "" } ].concat(options));
 				this.projectField.set("value", selected);
 				this.projectField.set("disabled", options.length === 0);
 				this._loadingProjects = false;
 				this._projectsReady = true;
 				this._onProjectChange(selected);
 				if (!selected) {
-					this._setMessage(options.length ? "" : "No hay proyectos activos con consultas activas.");
+					this._setMessage(options.length ? "" : "No hay consultas disponibles.");
 				}
 				return true;
 			}), lang.hitch(this, function(error) {
@@ -341,7 +341,7 @@ function(declare,
 				}
 				// Se reintenta la próxima vez que se abra el feature.
 				this.isLoaded = false;
-				this._setMessage("No se pudieron cargar los proyectos: " + error.message, true);
+				this._setMessage("No se pudieron cargar las consultas: " + error.message, true);
 				return false;
 			}));
 		},
@@ -395,11 +395,10 @@ function(declare,
 				this._fields.push({ parameter: parameter, widget: widget });
 			}));
 			this.searchButton.set("disabled", false);
-			var count = entry.queries.length;
 			var note = this._fieldsNote || "";
 			this._fieldsNote = "";
-			this._setMessage(note + count + (count === 1 ? " consulta" : " consultas") +
-				(this._fields.length ? "; llene los campos y pulse Buscar." : " sin comodines; pulse Buscar."));
+			// Sin el número de consultas: para el usuario final el proyecto es una sola consulta.
+			this._setMessage(note + (this._fields.length ? "Llene los campos y pulse Buscar." : "Pulse Buscar."));
 		},
 
 		// La región superior del BorderContainer conserva la altura con que se dibujó: al cambiar los campos o el mensaje
@@ -546,10 +545,10 @@ function(declare,
 			this._loadProjects(true).then(lang.hitch(this, function() {
 				var current = this._projects[this.projectField.get("value")];
 				if (!current) {
-					this._setMessage("El proyecto ya no está disponible: elija otro.", true);
+					this._setMessage("La consulta ya no está disponible: elija otra.", true);
 				} else if (this._fieldsKey !== fieldsKey) {
 					// Cambiaron los comodines: _onProjectChange rehízo los campos y hay que llenarlos de nuevo.
-					this._fieldsNote = "Las consultas del proyecto cambiaron. ";
+					this._fieldsNote = "La consulta cambió. ";
 				} else {
 					this._execute(current, values);
 				}
