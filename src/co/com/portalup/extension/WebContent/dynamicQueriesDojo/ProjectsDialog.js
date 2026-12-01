@@ -16,6 +16,7 @@ function(declare, lang, array, domClass, domConstruct, on, Button, Select, Valid
 		ConfirmationDialog, DqApiClient) {
 
 	var STATUS_LABELS = { ACTIVE: "Activo", INACTIVE: "Inactivo" };
+	var PRINCIPAL_LABELS = { GROUP: "Grupo", USER: "Usuario" };
 
 	// Límite del servicio de proyectos para nombre y descripción.
 	var MAX_TEXT = 100;
@@ -23,7 +24,9 @@ function(declare, lang, array, domClass, domConstruct, on, Button, Select, Valid
 	/**
 	 * @name dynamicQueriesDojo.ProjectsDialog
 	 * @class "Proyectos": lista los proyectos del servicio de proyectos (filtrables por estado) y permite crearlos,
-	 *        editarlos y eliminarlos. Llama al servicio desde el navegador con DqApiClient.
+	 *        editarlos y eliminarlos. Llama al servicio desde el navegador con DqApiClient. El formulario incluye la
+	 *        seguridad del proyecto: los grupos y usuarios (del directorio de WebSphere) que lo ven en "Consultas"; se
+	 *        guarda con el mismo Guardar, después del proyecto.
 	 * @augments ecm.widget.dialog.BaseDialog
 	 */
 	return declare("dynamicQueriesDojo.ProjectsDialog", [ BaseDialog ], {
@@ -41,6 +44,11 @@ function(declare, lang, array, domClass, domConstruct, on, Button, Select, Valid
 
 		// Proyecto que se está editando en el formulario; null al crear.
 		_editing: null,
+
+		// Grupos y usuarios del proyecto en el formulario ({ type, name, displayName, status }); null mientras no se
+		// pudieron leer (entonces Guardar no los toca). _principalsKey: los leídos, para guardar solo si cambiaron.
+		_principals: null,
+		_principalsKey: null,
 
 		postCreate: function() {
 			this.inherited(arguments);
@@ -118,10 +126,140 @@ function(declare, lang, array, domClass, domConstruct, on, Button, Select, Valid
 				options: [ { label: STATUS_LABELS.ACTIVE, value: "ACTIVE" }, { label: STATUS_LABELS.INACTIVE, value: "INACTIVE" } ]
 			});
 			this._addRow(table, "Estado:", this._statusField, true);
+			this._buildSecurity(this._formNode);
 
 			var actions = domConstruct.create("div", { "class": "dqProjectsFormActions" }, this._formNode);
 			this._saveButton = this._addToolbarButton(actions, "Guardar", this._onSave);
 			this._addToolbarButton(actions, "Cancelar", this._hideForm);
+		},
+
+		_buildSecurity: function(parent) {
+			var section = domConstruct.create("div", { "class": "dqProjectsSecurity" }, parent);
+			domConstruct.create("div", { "class": "dqProjectsSecurityTitle", textContent: "Seguridad: quién ve el proyecto en Consultas" }, section);
+			var search = domConstruct.create("div", { "class": "dqProjectsSecuritySearch" }, section);
+			this._principalType = new Select({
+				options: [ { label: PRINCIPAL_LABELS.GROUP, value: "GROUP" }, { label: PRINCIPAL_LABELS.USER, value: "USER" } ]
+			});
+			this._principalType.placeAt(search);
+			this._principalText = new ValidationTextBox({ trim: true, propercase: false, maxLength: 100, placeHolder: "Nombre a buscar" });
+			this._principalText.placeAt(search);
+			this.own(this._principalType, this._principalText, on(this._principalText.textbox, "keydown", lang.hitch(this, function(evt) {
+				if (evt.keyCode === 13) {
+					evt.preventDefault();
+					this._onSearchDirectory();
+				}
+			})));
+			this._directoryButton = this._addToolbarButton(search, "Buscar", this._onSearchDirectory);
+			this._resultsNode = domConstruct.create("ul", { "class": "dqProjectsSecurityResults dijitHidden" }, section);
+			this._principalsNode = domConstruct.create("ul", { "class": "dqProjectsSecurityList" }, section);
+			this._principalsNote = domConstruct.create("div", { "class": "dqProjectsSecurityNote" }, section);
+		},
+
+		// Fila de un grupo o usuario: tipo, nombre visible, nombre en el directorio y un botón (Agregar/Quitar).
+		_principalItem: function(list, principal, buttonLabel, onClick) {
+			var item = domConstruct.create("li", null, list);
+			domConstruct.create("span", { "class": "dqPrincipalType", textContent: PRINCIPAL_LABELS[principal.type] || principal.type }, item);
+			var text = domConstruct.create("span", { "class": "dqPrincipalText" }, item);
+			domConstruct.create("span", { "class": "dqPrincipalName", textContent: principal.displayName || principal.name }, text);
+			domConstruct.create("span", { "class": "dqPrincipalDn", textContent: principal.name }, text);
+			if (principal.status === "INACTIVE") {
+				domConstruct.create("span", { "class": "dqPrincipalInactive", textContent: "Inactivo" }, item);
+			}
+			var button = domConstruct.create("button", { type: "button", "class": "dqPrincipalButton", textContent: buttonLabel }, item);
+			if (onClick) {
+				// Sin own: las filas se rehacen en cada cambio y el listener se va con el nodo.
+				on(button, "click", lang.hitch(this, onClick));
+			} else {
+				button.disabled = true;
+			}
+		},
+
+		_indexOfPrincipal: function(principal) {
+			for (var i = 0; i < (this._principals || []).length; i++) {
+				if (this._principals[i].type === principal.type && this._principals[i].name === principal.name) {
+					return i;
+				}
+			}
+			return -1;
+		},
+
+		_renderPrincipals: function(note) {
+			domConstruct.empty(this._principalsNode);
+			array.forEach(this._principals || [], function(principal, index) {
+				this._principalItem(this._principalsNode, principal, "Quitar", function() {
+					this._principals.splice(index, 1);
+					this._renderPrincipals();
+				});
+			}, this);
+			if (!note && this._principals && !this._principals.length) {
+				note = "Sin grupos ni usuarios: nadie verá este proyecto en Consultas.";
+			}
+			this._principalsNote.textContent = note || "";
+			domClass.toggle(this._principalsNote, "dijitHidden", !note);
+			var enabled = this._principals !== null;
+			this._principalType.set("disabled", !enabled);
+			this._principalText.set("disabled", !enabled);
+			this._directoryButton.set("disabled", !enabled);
+		},
+
+		_onSearchDirectory: function() {
+			var text = this._principalText.get("value");
+			if (!text || this._principals === null) {
+				return;
+			}
+			var type = this._principalType.get("value");
+			domConstruct.empty(this._resultsNode);
+			domClass.remove(this._resultsNode, "dijitHidden");
+			domConstruct.create("li", { "class": "dqProjectsSecurityInfo", textContent: "Buscando…" }, this._resultsNode);
+			this._directoryButton.set("disabled", true);
+			DqApiClient.searchDirectory(type, text).then(lang.hitch(this, function(entries) {
+				this._directoryButton.set("disabled", false);
+				domConstruct.empty(this._resultsNode);
+				if (!(entries instanceof Array) || !entries.length) {
+					domConstruct.create("li", { "class": "dqProjectsSecurityInfo", textContent: "No se encontraron coincidencias." }, this._resultsNode);
+					return;
+				}
+				array.forEach(entries, function(entry) {
+					var added = this._indexOfPrincipal(entry) >= 0;
+					this._principalItem(this._resultsNode, entry, added ? "Agregado" : "Agregar", added ? null : function() {
+						if (this._indexOfPrincipal(entry) < 0) {
+							this._principals.push({ type: entry.type, name: entry.name, displayName: entry.displayName, status: "ACTIVE" });
+							this._renderPrincipals();
+						}
+						domClass.add(this._resultsNode, "dijitHidden");
+					});
+				}, this);
+			}), lang.hitch(this, function(error) {
+				this._directoryButton.set("disabled", false);
+				domConstruct.empty(this._resultsNode);
+				domConstruct.create("li", { "class": "dqProjectsSecurityInfo", textContent: error.message }, this._resultsNode);
+			}));
+		},
+
+		_loadPrincipals: function(project) {
+			this._principals = null;
+			this._principalsKey = null;
+			if (!project) {
+				this._principals = [];
+				this._principalsKey = principalsKey(this._principals);
+				this._renderPrincipals();
+				return;
+			}
+			this._renderPrincipals("Cargando grupos y usuarios…");
+			DqApiClient.getProjectPrincipals(project.id).then(lang.hitch(this, function(principals) {
+				if (this._editing !== project) {
+					return;
+				}
+				this._principals = array.map(principals instanceof Array ? principals : [], function(principal) {
+					return { type: principal.type, name: principal.name, displayName: principal.displayName, status: principal.status };
+				});
+				this._principalsKey = principalsKey(this._principals);
+				this._renderPrincipals();
+			}), lang.hitch(this, function(error) {
+				if (this._editing === project) {
+					this._renderPrincipals("No se pudieron cargar los grupos y usuarios (" + error.message + "); Guardar no los modificará.");
+				}
+			}));
 		},
 
 		_addRow: function(table, label, widget, required) {
@@ -217,6 +355,9 @@ function(declare, lang, array, domClass, domConstruct, on, Button, Select, Valid
 			this._descriptionField.set("state", "");
 			this._saveButton.set("disabled", false);
 			this.setMessage("", "info");
+			this._principalText.set("value", "");
+			domClass.add(this._resultsNode, "dijitHidden");
+			this._loadPrincipals(project);
 			domClass.remove(this._formNode, "dijitHidden");
 			this._nameField.focus();
 		},
@@ -241,11 +382,27 @@ function(declare, lang, array, domClass, domConstruct, on, Button, Select, Valid
 			var editing = this._editing;
 			this._saveButton.set("disabled", true);
 			this.setMessage("", "info");
+			var principals = this._principals && principalsKey(this._principals) !== this._principalsKey ? this._principals : null;
 			(editing ? DqApiClient.updateProject(editing.id, project) : DqApiClient.createProject(project))
 				.then(lang.hitch(this, function(saved) {
-					this._hideForm();
-					this.setMessage(editing ? "Proyecto actualizado." : "Proyecto creado.", "info");
-					this.loadProjects(saved && typeof saved.id === "number" ? saved.id : undefined);
+					var done = lang.hitch(this, function() {
+						this._hideForm();
+						this.setMessage(editing ? "Proyecto actualizado." : "Proyecto creado.", "info");
+						this.loadProjects(saved && typeof saved.id === "number" ? saved.id : undefined);
+					});
+					if (!principals || !saved) {
+						done();
+						return;
+					}
+					DqApiClient.setProjectPrincipals(saved.id, principals).then(done, lang.hitch(this, function(error) {
+						// El proyecto quedó guardado (sin cambios de seguridad): el formulario sigue abierto sobre él para
+						// reintentar, que ya lo actualiza en lugar de crear otro.
+						this._editing = saved;
+						this._formTitle.textContent = "Editar proyecto " + saved.id;
+						this._saveButton.set("disabled", false);
+						this.setMessage("El proyecto se guardó, pero no sus grupos y usuarios: " + error.message, "error");
+						this.loadProjects(saved.id);
+					}));
 				}), lang.hitch(this, function(error) {
 					this.setMessage(error.message, "error");
 					this._saveButton.set("disabled", false);
@@ -285,6 +442,13 @@ function(declare, lang, array, domClass, domConstruct, on, Button, Select, Valid
 			dialog.show();
 		}
 	});
+
+	// Para saber si la lista cambió (sin importar el orden).
+	function principalsKey(principals) {
+		return array.map(principals, function(principal) {
+			return principal.type + "|" + principal.name + "|" + (principal.status || "ACTIVE");
+		}).sort().join("\n");
+	}
 
 	/** "2026-10-06T10:15:30.123" → "2026-10-06 10:15". */
 	function formatDate(value) {

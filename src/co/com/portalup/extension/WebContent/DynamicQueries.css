@@ -85,7 +85,7 @@
 	margin-bottom: 8px;
 }
 
-/* Sin permiso (SettingsService.canDesign = false): solo el aviso, sin diseñador ni consultas */
+/* Sin permiso (DqApiClient.getDesignerAccess: canDesign = false): solo el aviso, sin diseñador ni consultas */
 .dqPane .dqNoAccess,
 .dqPane.dqAccessDenied .dqMainContainer {
 	display: none;
@@ -259,6 +259,103 @@
 	display: flex;
 	gap: 4px;
 	justify-content: flex-end;
+}
+
+/* Seguridad del proyecto (grupos y usuarios que lo ven en Consultas) */
+.dqProjectsDialog .dqProjectsSecurity {
+	margin: 8px 0;
+	padding-top: 8px;
+	border-top: 1px solid #e0e0e0;
+}
+
+.dqProjectsDialog .dqProjectsSecurityTitle {
+	margin-bottom: 6px;
+	font-weight: 600;
+}
+
+.dqProjectsDialog .dqProjectsSecuritySearch {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.dqProjectsDialog .dqProjectsSecurityResults,
+.dqProjectsDialog .dqProjectsSecurityList {
+	margin: 6px 0 0;
+	padding: 0;
+	list-style: none;
+	max-height: 140px;
+	overflow: auto;
+}
+
+.dqProjectsDialog .dqProjectsSecurityResults {
+	border: 1px solid #c6c6c6;
+	background: #f4f4f4;
+}
+
+.dqProjectsDialog .dqProjectsSecurityResults li,
+.dqProjectsDialog .dqProjectsSecurityList li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 6px;
+	border-bottom: 1px solid #e0e0e0;
+}
+
+.dqProjectsDialog .dqPrincipalType {
+	flex: none;
+	width: 56px;
+	padding: 1px 4px;
+	border-radius: 2px;
+	background: #e0e0e0;
+	font-size: 11px;
+	text-align: center;
+}
+
+.dqProjectsDialog .dqPrincipalText {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.dqProjectsDialog .dqPrincipalName {
+	display: block;
+}
+
+.dqProjectsDialog .dqPrincipalDn {
+	display: block;
+	overflow: hidden;
+	color: #6f6f6f;
+	font-size: 11px;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.dqProjectsDialog .dqPrincipalInactive {
+	color: #a2191f;
+	font-size: 11px;
+}
+
+.dqProjectsDialog .dqPrincipalButton {
+	flex: none;
+	cursor: pointer;
+}
+
+.dqProjectsDialog .dqProjectsSecurityNote,
+.dqProjectsDialog .dqProjectsSecurityInfo {
+	padding: 6px;
+	color: #525252;
+}
+
+/* Ruta de agrupación y nombre del documento: una línea, ampliable hacia abajo (el template de ICN trae resize: none). */
+.dqSaveQueryDialog .dqConfigText {
+	width: 480px;
+	max-width: 70vw;
+}
+
+.dqSaveQueryDialog .dqConfigText textarea {
+	resize: vertical !important;
+	min-height: 1.6em;
 }
 
 .dqSaveQueryDialog .dqProjectSelect {
@@ -493,9 +590,40 @@
 }
 
 /* Visor */
+.dqResultsPane .dqResultsViewerPanel {
+	display: flex;
+	flex-direction: column;
+}
+
+.dqResultsPane .dqResultsViewerBar {
+	flex: 0 0 auto;
+	text-align: right;
+	padding-right: 8px;
+}
+
+.dqResultsPane .dqResultsViewerButton {
+	width: 28px;
+	height: 28px;
+	margin: 0 0 6px 4px;
+	padding: 0;
+	border: none;
+	background: url('images/pestana.png') no-repeat center / 24px;
+	cursor: pointer;
+}
+
+.dqResultsPane .dqResultsIconDownload {
+	background-image: url('images/descargar.png');
+}
+
+/* Sin borde, el foco del teclado se marca con el contorno. */
+.dqResultsPane .dqResultsViewerButton:focus-visible {
+	outline: 1px dotted #555;
+}
+
 .dqResultsPane .dqResultsViewer {
+	flex: 1 1 auto;
+	min-height: 0;
 	width: 100%;
-	height: 100%;
 	border: 1px solid #ccc;
 	box-sizing: border-box;
 	overflow: auto;

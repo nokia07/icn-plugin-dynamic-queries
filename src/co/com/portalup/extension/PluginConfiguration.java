@@ -1,8 +1,6 @@
 package co.com.portalup.extension;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
 
 import com.ibm.json.java.JSONArray;
 import com.ibm.json.java.JSONObject;
@@ -26,11 +24,6 @@ public final class PluginConfiguration {
 	/** Id (en ICN) del único repositorio sobre el que se diseñan y ejecutan las consultas. */
 	public static final String REPOSITORY_ID = "repositoryId";
 	/**
-	 * Grupos de P8 (separados por punto y coma o saltos de línea: los DN llevan comas) cuyos miembros pueden usar el diseñador de consultas; vacío =
-	 * todos los usuarios. Se comparan sin distinguir mayúsculas con el nombre corto, el nombre y el DN de los grupos.
-	 */
-	public static final String DESIGNER_GROUPS = "designerGroups";
-	/**
 	 * URL del servicio que entrega en base64 el contenido de los documentos en S3 (propiedades file_key y storage_name),
 	 * el de S3Service de la consulta general: {client.s3.host}/gce-alm/documentos/s3descarga. La llama el servidor de ICN
 	 * (DocumentPropertiesService), no el navegador. Vacía: los documentos en S3 no se pueden ver.
@@ -39,8 +32,16 @@ public final class PluginConfiguration {
 	/** Valor de la cabecera x-api-key para S3_DOWNLOAD_URL. Nunca se envía al navegador (salvo a la herramienta de administración). */
 	public static final String S3_API_KEY = "s3ApiKey";
 	/**
-	 * Token de Azure AD que exige el servicio de composición (S3Composer: POST a S3_DOWNLOAD_URL con los objetos de un
-	 * file_key multivalor), flujo client_credentials del endpoint v1, p. ej.
+	 * URL del servicio que compone en un PDF los objetos de S3 de file_key_multivalue (S3Composer, POST), p. ej.
+	 * {host}/gce-alm/documentos/s3descarga/. Es otro servicio que S3_DOWNLOAD_URL aunque comparta la URL base; lo llama
+	 * el servidor de ICN.
+	 */
+	public static final String COMPOSE_URL = "composeUrl";
+	/** Valor de la cabecera x-api-key para COMPOSE_URL. Nunca se envía al navegador. */
+	public static final String COMPOSE_API_KEY = "composeApiKey";
+	/**
+	 * Token de Azure AD que exige el servicio de composición (Authorization: Bearer), flujo client_credentials del
+	 * endpoint v1, p. ej.
 	 * https://login.microsoftonline.com/{tenant}/oauth2/token. Como la API key, el secreto nunca va al navegador.
 	 */
 	public static final String AZURE_TOKEN_URL = "azureTokenUrl";
@@ -82,17 +83,6 @@ public final class PluginConfiguration {
 	/** PROJECTS_API_URL, o la predeterminada si la configuración nunca la guardó; "" si el administrador la dejó vacía. */
 	public static String getProjectsApiUrl(JSONObject config) {
 		return config.containsKey(PROJECTS_API_URL) ? get(config, PROJECTS_API_URL) : DEFAULT_PROJECTS_API_URL;
-	}
-
-	/** DESIGNER_GROUPS como lista, sin vacíos; vacía si no hay restricción. */
-	public static List<String> getDesignerGroups(JSONObject config) {
-		List<String> groups = new ArrayList<String>();
-		for (String group : get(config, DESIGNER_GROUPS).split("[;\\r\\n]+")) {
-			if (group.trim().length() > 0) {
-				groups.add(group.trim());
-			}
-		}
-		return groups;
 	}
 
 	/** COMPOSE_TIMEOUT_SECONDS entre 1 y MAX_COMPOSE_TIMEOUT_SECONDS; el predeterminado si está vacío o no es un número. */

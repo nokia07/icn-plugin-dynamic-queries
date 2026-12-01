@@ -33,7 +33,7 @@ public class DQ extends PluginFeature {
 	 * @return A short description for the menu.
 	 */
 	public String getName(Locale locale) {
-		return "Consultas din\u00e1micas";
+		return "Dise\u00f1ador de consultas";
 	}
 
 	/**
@@ -90,7 +90,7 @@ public class DQ extends PluginFeature {
 	 * @return A <code>String</code> to use as tooltip text on the feature icon.
 	 */
 	public String getFeatureIconTooltipText(Locale locale) {
-		return "Consultas din\u00e1micas";
+		return "Dise\u00f1ador de consultas";
 	}
 
 	/**

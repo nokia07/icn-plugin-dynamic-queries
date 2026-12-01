@@ -4,13 +4,14 @@ define([
 	"dojo/_base/array",
 	"dojo/dom-class",
 	"dojo/dom-construct",
+	"dojo/when",
 	"dijit/form/CheckBox",
 	"dijit/form/NumberTextBox",
 	"ecm/widget/ValidationTextBox",
 	"ecm/widget/dialog/BaseDialog",
 	"dynamicQueriesDojo/QuerySerializer"
 ],
-function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, ValidationTextBox, BaseDialog, QuerySerializer) {
+function(declare, lang, array, domClass, domConstruct, when, CheckBox, NumberTextBox, ValidationTextBox, BaseDialog, QuerySerializer) {
 
 	var OPERATOR_LABELS = {
 		EQUAL: "igual a",
@@ -53,7 +54,7 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 		// Definición actual de la consulta (QuerySerializer.serialize).
 		definition: null,
 
-		// Comodines actuales: { clave: { name, order } } (claves de QuerySerializer.getConditions).
+		// Comodines actuales: { clave: { name, order, optional } } (claves de QuerySerializer.getConditions).
 		parameters: null,
 
 		fitContentArea: false,
@@ -61,7 +62,7 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 		postCreate: function() {
 			this.inherited(arguments);
 			domClass.add(this.domNode, "dqParametersDialog");
-			this.setTitle("Comodines");
+			this.setTitle("Campos de búsqueda");
 			this._rows = [];
 
 			var conditions = QuerySerializer.getConditions(this.definition);
@@ -70,7 +71,8 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 				"class": "dqParametersIntro",
 				textContent: "Marque las condiciones cuyo valor se pedirá al ejecutar la consulta guardada. En el CE SQL " +
 					"el valor se reemplaza por #Nombre; el valor actual queda como ejemplo para probar con Buscar. Orden es la " +
-					"posición del campo al ejecutar la consulta en Resultados de consultas (1 es el primero)."
+					"posición del campo al ejecutar la consulta en Consultas (1 es el primero). Un campo de búsqueda opcional " +
+					"se puede dejar vacío al ejecutar: entonces su condición no se tiene en cuenta."
 			}, this.contentArea);
 			if (!conditions.length) {
 				this.setMessage("Defina primero en los filtros las condiciones con un valor de ejemplo.", "info");
@@ -79,7 +81,7 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 
 			var table = domConstruct.create("table", { "class": "dqParametersTable" }, this.contentArea);
 			var header = domConstruct.create("tr", null, domConstruct.create("thead", null, table));
-			array.forEach([ "Comodín", "Condición", "Nombre", "Orden" ], function(title) {
+			array.forEach([ "Campo de búsqueda", "Condición", "Nombre", "Orden", "Opcional" ], function(title) {
 				domConstruct.create("th", { textContent: title }, header);
 			});
 			var body = domConstruct.create("tbody", null, table);
@@ -108,7 +110,7 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 			if (!allowed) {
 				domConstruct.create("div", {
 					"class": "dqParametersNote",
-					textContent: "No admite comodín: use un operador de un solo valor."
+					textContent: "No admite campo de búsqueda: use un operador de un solo valor."
 				}, conditionCell);
 			}
 
@@ -136,15 +138,20 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 			});
 			orderField.placeAt(domConstruct.create("td", null, row));
 
-			this.own(nameField, orderField, checkBox.on("change", lang.hitch(this, function(isChecked) {
+			var optionalBox = new CheckBox({ checked: checked && !!current.optional, disabled: !checked });
+			optionalBox.placeAt(domConstruct.create("td", null, row));
+
+			this.own(nameField, orderField, optionalBox, checkBox.on("change", lang.hitch(this, function(isChecked) {
 				nameField.set("disabled", !isChecked);
 				orderField.set("disabled", !isChecked);
+				optionalBox.set("disabled", !isChecked);
 				if (isChecked && isNaN(orderField.get("value"))) {
 					orderField.set("value", this._nextOrder());
 				}
 			})));
 
-			this._rows.push({ key: entry.key, checkBox: checkBox, nameField: nameField, orderField: orderField });
+			this._rows.push({ key: entry.key, checkBox: checkBox, nameField: nameField, orderField: orderField,
+				optionalBox: optionalBox });
 		},
 
 		// Orden propuesto para un comodín recién marcado: uno más que el mayor de los marcados.
@@ -173,7 +180,7 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 				if (!PARAMETER_NAME.test(name)) {
 					error = "El nombre “" + name + "” no es válido: empiece por una letra y use solo letras, números o _.";
 				} else if (used[name]) {
-					error = "El comodín #" + name + " está repetido; use nombres distintos.";
+					error = "El campo de búsqueda #" + name + " está repetido; use nombres distintos.";
 				} else if (!row.orderField.isValid() || !(order >= 1)) {
 					error = "El orden de #" + name + " debe ser un entero entre 1 y 999.";
 				} else if (usedOrders[order]) {
@@ -182,19 +189,31 @@ function(declare, lang, array, domClass, domConstruct, CheckBox, NumberTextBox, 
 				used[name] = true;
 				usedOrders[order] = name;
 				parameters[row.key] = { name: name, order: order };
+				if (row.optionalBox.get("checked")) {
+					parameters[row.key].optional = true;
+				}
 			});
 			if (error) {
 				this.setMessage(error, "error");
 				return;
 			}
-			this.onApply(parameters);
-			this.hide();
+			this.setMessage("", "info");
+			when(this.onApply(parameters)).then(lang.hitch(this, function(close) {
+				if (close !== false) {
+					this.hide();
+				}
+			}), lang.hitch(this, function(error) {
+				this.setMessage(error.message, "error");
+			}));
 		},
 
 		/**
-		 * Se invoca con los comodines elegidos: { clave: { name, order } }.
+		 * Se invoca con los comodines elegidos: { clave: { name, order, optional } } (optional solo si es true). Devuelve
+		 * true para cerrar el diálogo, false
+		 * para dejarlo abierto, o una promesa de eso; si se rechaza ({ message }), el error queda en el diálogo.
 		 */
 		onApply: function(parameters) {
+			return true;
 		}
 	});
 });

@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -14,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 
 import javax.security.auth.Subject;
+import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
@@ -41,12 +43,16 @@ import com.ibm.json.java.JSONObject;
  * Ejecuta las consultas de un proyecto para "Resultados de consultas" y devuelve los documentos agrupados en
  * carpetas, como /portalUpApp/api/documents/queryContent de la consulta general (DocumentTree).
  *
- * Cuerpo (POST): { queries: [ { name, cesql, config } ] }, con cesql ya con los comodines reemplazados
+ * Cuerpo (POST): { projectId, queries: [ { name, cesql, config } ] }, con cesql ya con los comodines reemplazados
  * (QuerySerializer.fillParameters) y config la ruta de agrupación de la asociación ({ vnRoot: "A,B,C" }, que puede
  * llevar propiedades del documento como #Nombre#, ver DocumentTree.resolvePath, y el patrón del nombre de los
  * documentos, docLabel, ver DocumentTree.resolveLabel). Las consultas
  * corren en el repositorio configurado para el plug-in con la sesión de P8 del usuario, así que solo encuentran lo que
- * él puede ver; solo se aceptan SELECT.
+ * él puede ver; solo se aceptan SELECT. Antes de ejecutar se pregunta al microservicio de DQ si el usuario puede usar el
+ * proyecto (GET {projectsApiUrl}/me/projects/{projectId}/access, seguridad por proyecto, con su cookie LTPA: el
+ * microservicio y ICN están en el mismo WebSphere): 403 si no, 503 si no se pudo saber. El CE SQL sigue llegando del
+ * navegador (con el projectId de un proyecto suyo se podría enviar otro SELECT): no expone documentos, porque P8 aplica
+ * la seguridad del usuario, el mismo alcance que el buscador de ICN.
  *
  * Respuesta, siempre HTTP 200: { ok: true, data: { tree, failures: [ { name, message } ], truncated: [ name ] } } o
  * { ok: false, error: { status, code, message } }. Una consulta que falla no impide mostrar las demás. (failures y no
@@ -68,6 +74,16 @@ public class ExecuteQueriesService extends PluginService {
 		List<Map<String, Object>> run(String cesql, int max, Collection<String> properties) throws Exception;
 	}
 
+	/** Si el usuario puede usar un proyecto en "Consultas"; interfaz para poder probar handle sin el microservicio. */
+	interface ProjectAccess {
+		/** Estado HTTP de la verificación: 2xx permitido, 403/404 denegado; IOException si no hubo respuesta. */
+		int check(long projectId) throws IOException;
+	}
+
+	private static final int ACCESS_TIMEOUT_MS = 10000;
+	/** Cookies con las que WebSphere autentica al usuario en el microservicio. */
+	private static final String[] LTPA_COOKIES = { "LtpaToken2", "LtpaToken" };
+
 	public String getId() {
 		return "ExecuteQueriesService";
 	}
@@ -77,9 +93,14 @@ public class ExecuteQueriesService extends PluginService {
 		PluginLogger logger = callbacks.getLogger();
 		JSONObject result;
 		try {
-			String repositoryId = PluginConfiguration.get(PluginConfiguration.parse(callbacks.loadConfiguration()),
-					PluginConfiguration.REPOSITORY_ID);
-			result = handle(readBody(request), repositoryId, repositoryId.length() == 0 ? null : p8Executor(callbacks, repositoryId));
+			JSONObject config = PluginConfiguration.parse(callbacks.loadConfiguration());
+			String repositoryId = PluginConfiguration.get(config, PluginConfiguration.REPOSITORY_ID);
+			result = handle(readBody(request), repositoryId, repositoryId.length() == 0 ? null : p8Executor(callbacks, repositoryId),
+					projectAccess(PluginConfiguration.getProjectsApiUrl(config), request));
+			Object error = result.get("error");
+			if (error instanceof JSONObject && ((JSONObject) error).get("code").toString().startsWith("ACCESS_")) {
+				logger.logWarning(this, "execute", "Ejecución de " + request.getRemoteUser() + " rechazada: " + error);
+			}
 		} catch (Throwable t) {
 			// También errores de la JVM, que catch (Exception) no atrapa (ver SettingsService).
 			logger.logError(this, "execute", "Error al ejecutar las consultas", t);
@@ -103,15 +124,32 @@ public class ExecuteQueriesService extends PluginService {
 	}
 
 	/** Lógica del servicio, separada de PluginServiceCallbacks para poder probarla. executor es null sin repositorio. */
-	JSONObject handle(String body, String repositoryId, Executor executor) {
+	JSONObject handle(String body, String repositoryId, Executor executor, ProjectAccess access) {
 		if (executor == null) {
 			return failure(400, "REPOSITORY_NOT_CONFIGURED", "El plug-in no tiene configurado el repositorio de las consultas.");
 		}
 		JSONArray queries;
+		long projectId;
 		try {
-			queries = (JSONArray) JSONObject.parse(body == null ? "" : body).get("queries");
+			JSONObject request = JSONObject.parse(body == null ? "" : body);
+			queries = (JSONArray) request.get("queries");
+			projectId = Long.parseLong(string(request.get("projectId")).trim());
 		} catch (Exception e) {
 			return failure(400, "INVALID_REQUEST", "La solicitud no es válida: " + e.getMessage());
+		}
+		int accessStatus;
+		try {
+			accessStatus = access == null ? 0 : access.check(projectId);
+		} catch (IOException e) {
+			accessStatus = 0;
+		}
+		if (accessStatus == 403 || accessStatus == 404) {
+			return failure(403, "ACCESS_DENIED", "No tiene acceso a esta consulta.");
+		}
+		if (accessStatus < 200 || accessStatus >= 300) {
+			// Sin respuesta, 401 o 5xx: no se ejecuta (nunca se permite por error).
+			return failure(503, "ACCESS_CHECK_UNAVAILABLE", "No se pudo verificar el acceso a la consulta"
+					+ (accessStatus > 0 ? " (HTTP " + accessStatus + ")" : "") + "; intente de nuevo más tarde.");
 		}
 		if (queries == null || queries.isEmpty()) {
 			return failure(400, "INVALID_REQUEST", "La solicitud no trae consultas.");
@@ -161,6 +199,36 @@ public class ExecuteQueriesService extends PluginService {
 		result.put("ok", Boolean.TRUE);
 		result.put("data", data);
 		return result;
+	}
+
+	/**
+	 * Verificación de acceso al proyecto contra el microservicio, con las cookies LTPA del usuario; null si no hay URL.
+	 * Una URL relativa (/icn-api-dynamic-queries/api/v1) se resuelve contra el host de la solicitud.
+	 */
+	static ProjectAccess projectAccess(String apiUrl, HttpServletRequest request) {
+		if (apiUrl.length() == 0) {
+			return null;
+		}
+		String base = apiUrl.startsWith("/") ? request.getScheme() + "://" + request.getServerName() + ":"
+				+ request.getServerPort() + apiUrl : apiUrl;
+		final String url = base.replaceAll("/+$", "");
+		StringBuilder cookies = new StringBuilder();
+		Cookie[] all = request.getCookies();
+		for (Cookie cookie : all == null ? new Cookie[0] : all) {
+			for (String name : LTPA_COOKIES) {
+				if (name.equals(cookie.getName())) {
+					cookies.append(cookies.length() == 0 ? "" : "; ").append(name).append('=').append(cookie.getValue());
+				}
+			}
+		}
+		final Map<String, String> headers = cookies.length() == 0 ? null
+				: Collections.singletonMap("Cookie", cookies.toString());
+		return new ProjectAccess() {
+			public int check(long projectId) throws IOException {
+				return Http.get(url + "/me/projects/" + projectId + "/access", headers, ACCESS_TIMEOUT_MS,
+						ACCESS_TIMEOUT_MS).status;
+			}
+		};
 	}
 
 	/** Ejecuta en el object store del repositorio con la sesión de P8 del usuario conectado a ICN. */

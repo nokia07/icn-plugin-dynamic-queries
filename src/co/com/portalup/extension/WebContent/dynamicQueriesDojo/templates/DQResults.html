@@ -13,7 +13,7 @@
 				class="dqResultsSearchPane">
 				<div class="dqResultsSearchRow">
 					<div class="dqResultsSearchItem">
-						<label for="${id}_project">Proyecto:</label>
+						<label for="${id}_project">Consulta:</label>
 						<select data-dojo-type="dijit/form/Select" id="${id}_project"
 							data-dojo-props="disabled:true, maxHeight:300"
 							data-dojo-attach-point="projectField"
@@ -57,7 +57,20 @@
 				<!-- Columna derecha: visor -->
 				<div data-dojo-type="dijit/layout/ContentPane"
 					data-dojo-props="region:'center'"
-					class="dqResultsCard">
+					class="dqResultsCard dqResultsViewerPanel">
+					<div class="dqResultsViewerBar">
+						<!-- Botones HTML, no dijit: el tema de ICN les pone borde y ancho mínimo. Ocultos sin documento en el visor. -->
+						<button type="button" style="display: none"
+							title="Abrir en pestaña nueva" aria-label="Abrir en pestaña nueva"
+							data-dojo-attach-point="detachButton"
+							data-dojo-attach-event="onclick: _onDetach"
+							class="dqResultsViewerButton"></button>
+						<button type="button" style="display: none"
+							title="Descargar" aria-label="Descargar"
+							data-dojo-attach-point="downloadButton"
+							data-dojo-attach-event="onclick: _onDownload"
+							class="dqResultsViewerButton dqResultsIconDownload"></button>
+					</div>
 					<div data-dojo-attach-point="viewerNode" class="dqResultsViewer"></div>
 				</div>
 			</div>

@@ -2,26 +2,32 @@ package co.com.portalup.extension;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.ibm.ecm.extension.PluginLogger;
 import com.ibm.json.java.JSONArray;
 import com.ibm.json.java.JSONObject;
 
 /**
- * Composición de los documentos de Imagine en S3, cuyo file_key es multivalor (un objeto por página): POST
+ * Composición de los documentos de Imagine en S3, con un objeto por página en file_key_multivalue: POST
  * {s3DownloadUrl} con { storageName, objetos, idDocumento }, las cabeceras x-api-key y Authorization: Bearer (token de
  * AzureTokenProvider). La Lambda junta los objetos en un PDF, lo publica en S3 y responde
  * { cabeceraSalida: { codigo, tipoError, mensajeUsuario }, documento: { url, expiraEnSegundos, paginas, tamanoBytes,
- * reutilizado } }: url es una URL prefirmada (vence en minutos) que abre el navegador. Luego el PDF llega a FileNet como
+ * reutilizado } }: url es una URL prefirmada (vence en minutos) de la que el servidor de ICN descarga el PDF (download):
+ * el navegador no se conecta a S3, solo el servidor tiene visibilidad de los servicios. Luego el PDF llega a FileNet como
  * versión 2 del documento y ya no hace falta componerlo (DocumentPropertiesService).
  */
 final class S3Composer implements DocumentPropertiesService.DocumentComposer {
 
 	private static final int CONNECT_TIMEOUT_MS = 10000;
+	private static final int DOWNLOAD_READ_TIMEOUT_MS = 60000;
+	/** Tope del PDF que se descarga a memoria para enviarlo en base64 (~200 páginas de Imagine pesan unos 10 MB). */
+	static final long MAX_PDF_BYTES = 100L * 1024 * 1024;
 
-	/** Documento compuesto. */
+	/** Documento compuesto; url no se envía al navegador. */
 	static final class ComposedDocument {
 		final String url;
 		final Long expiresInSeconds;
@@ -39,8 +45,6 @@ final class S3Composer implements DocumentPropertiesService.DocumentComposer {
 
 		JSONObject toJson() {
 			JSONObject json = new JSONObject();
-			json.put("url", url);
-			json.put("expiresInSeconds", expiresInSeconds);
 			json.put("pages", pages);
 			json.put("sizeBytes", sizeBytes);
 			json.put("reused", Boolean.valueOf(reused));
@@ -61,12 +65,15 @@ final class S3Composer implements DocumentPropertiesService.DocumentComposer {
 	private final String apiKey;
 	private final AzureTokenProvider tokens;
 	private final int timeoutSeconds;
+	/** Puede ser null (pruebas). */
+	private final PluginLogger logger;
 
-	S3Composer(String url, String apiKey, AzureTokenProvider tokens, int timeoutSeconds) {
+	S3Composer(String url, String apiKey, AzureTokenProvider tokens, int timeoutSeconds, PluginLogger logger) {
 		this.url = url;
 		this.apiKey = apiKey;
 		this.tokens = tokens;
 		this.timeoutSeconds = timeoutSeconds;
+		this.logger = logger;
 	}
 
 	public ComposedDocument compose(String storageName, List<String> objects, String documentId)
@@ -85,10 +92,32 @@ final class S3Composer implements DocumentPropertiesService.DocumentComposer {
 				tokens.invalidate();
 				response = post(body, tokens.getToken());
 			}
-			return parse(response.status, response.body);
+			// Sin cabeceras: llevan el token y la API key. El body de la respuesta no tiene secretos (la URL prefirmada vence en minutos).
+			String trace = "POST " + url + " body=" + body + " -> HTTP " + response.status + " " + response.body;
+			try {
+				ComposedDocument composed = parse(response.status, response.body);
+				if (logger != null) {
+					logger.logDebug(this, "compose", trace);
+				}
+				return composed;
+			} catch (IOException e) {
+				if (logger != null) {
+					logger.logWarning(this, "compose", trace);
+				}
+				throw e;
+			}
 		} catch (SocketTimeoutException e) {
+			if (logger != null) {
+				logger.logWarning(this, "compose", "POST " + url + " body=" + body + " -> sin respuesta en " + timeoutSeconds + " s");
+			}
 			throw new ComposePendingException(timeoutSeconds);
 		}
+	}
+
+	/** PDF de la URL prefirmada de una composición, en base64. */
+	public String download(String documentUrl) throws IOException {
+		return Base64.getEncoder().encodeToString(
+				Http.getBytes(documentUrl, CONNECT_TIMEOUT_MS, DOWNLOAD_READ_TIMEOUT_MS, MAX_PDF_BYTES));
 	}
 
 	private Http.Response post(String body, String token) throws IOException {

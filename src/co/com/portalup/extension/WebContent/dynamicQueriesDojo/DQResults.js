@@ -69,6 +69,8 @@ function(declare,
 
 	// Escritorio de ICN con el que bookmark.jsp muestra los documentos que no vienen de S3.
 	var VIEWER_DESKTOP = "LPADocViewer";
+	// Nombre de la pestaña donde "Abrir en pestaña nueva" muestra el documento: se reutiliza en cada click.
+	var DETACHED_WINDOW = "dqResultsViewer";
 	// Cada cuánto se revisa la sesión de ICN (ver _checkSession).
 	var SESSION_CHECK_MS = 500;
 	// Espera máxima por las definiciones de atributos de una clase: si la clase no existe, ICN 3.0.10 no llama ni al
@@ -110,6 +112,7 @@ function(declare,
 	// (como #NroIdentificacion en las de la consulta general); el rótulo y el tipo son los de la primera. sources son
 	// las { className, property } de todas, donde se busca la lista de opciones. Ordenados por el orden que les dio el
 	// diseñador (el menor si el comodín está en varias consultas); los que no tienen, al final en el orden en que aparecen.
+	// Un comodín es opcional solo si lo es en todas las consultas que lo tienen.
 	function projectParameters(queries) {
 		var parameters = [];
 		var byName = {};
@@ -119,8 +122,13 @@ function(declare,
 				if (!merged) {
 					merged = byName[parameter.name] = lang.mixin({ sources: [] }, parameter);
 					parameters.push(merged);
-				} else if (parameter.order !== undefined && (merged.order === undefined || parameter.order < merged.order)) {
-					merged.order = parameter.order;
+				} else {
+					if (parameter.order !== undefined && (merged.order === undefined || parameter.order < merged.order)) {
+						merged.order = parameter.order;
+					}
+					if (!parameter.optional) {
+						delete merged.optional;
+					}
 				}
 				if (parameter.className && parameter.property) {
 					merged.sources.push({ className: parameter.className, property: parameter.property });
@@ -245,6 +253,7 @@ function(declare,
 			clearInterval(this._sessionTimer);
 			this._stopCompositions();
 			this._revokeViewerUrl();
+			this._revokeDetachedUrl();
 			this._destroyFields();
 			this.inherited(arguments);
 		},
@@ -260,12 +269,19 @@ function(declare,
 				this._sessionLoaded = true;
 				this.loadContent();
 			}
+			// Al volver al panel se releen los proyectos, para ver lo que el diseñador cambió sin recargar el navegador.
+			if (user && this.selected && !this._wasSelected && this._projectsReady && !this._loadingProjects) {
+				this._loadProjects(true);
+			}
+			this._wasSelected = this.selected;
 		},
 
 		_resetSession: function() {
 			this._stopCompositions();
+			this._revokeDetachedUrl();
 			this._sessionLoaded = false;
 			this.isLoaded = false;
+			this._projectsReady = false;
 			this._projects = {};
 			this.projectField.set("options", []);
 			this.projectField.set("disabled", true);
@@ -276,16 +292,24 @@ function(declare,
 		},
 
 		// Proyectos activos con al menos una consulta activa (la consulta y su asociación), del microservicio de DQ.
-		_loadProjects: function() {
-			this._projects = {};
-			this._setMessage("Cargando proyectos...");
-			SettingsClient.getSettings().then(lang.hitch(this, function(settings) {
+		// keep (al buscar o al volver al panel): conserva el proyecto elegido y, si sus comodines no cambiaron, los campos
+		// con lo que el usuario escribió. Se resuelve con true si cargó.
+		_loadProjects: function(keep) {
+			if (!keep) {
+				this._projects = {};
+				this._setMessage("Cargando consultas...");
+			}
+			this._loadingProjects = true;
+			return SettingsClient.getSettings().then(lang.hitch(this, function(settings) {
 				DqApiClient.baseUrl = settings.projectsApiUrl || "";
 				// Para las listas de opciones de los comodines; si no está en el escritorio, los campos son de texto.
 				this._repository = Desktop.getRepository(settings.repositoryId) || null;
 				this._attributeDefinitions = {};
-				return DqApiClient.listProjectQueryCompose();
+				// Solo los proyectos del usuario (seguridad por proyecto); los diseñadores ven todo solo en el diseñador.
+				return DqApiClient.listAccessibleProjects();
 			})).then(lang.hitch(this, function(projects) {
+				var selected = keep ? this.projectField.get("value") : "";
+				this._projects = {};
 				var options = [];
 				array.forEach(array.filter(projects || [], isActive).sort(byName), lang.hitch(this, function(project) {
 					var queries = array.filter(project.queries || [], function(query) {
@@ -296,24 +320,44 @@ function(declare,
 						options.push({ label: project.name, value: String(project.id) });
 					}
 				}));
-				this.projectField.set("options", [ { label: "Seleccione un proyecto", value: "" } ].concat(options));
-				this.projectField.set("value", "");
+				if (!this._projects[selected]) {
+					selected = "";
+				}
+				this.projectField.set("options", [ { label: "Seleccione una consulta", value: "" } ].concat(options));
+				this.projectField.set("value", selected);
 				this.projectField.set("disabled", options.length === 0);
-				this._onProjectChange("");
-				this._setMessage(options.length ? "" : "No hay proyectos activos con consultas activas.");
+				this._loadingProjects = false;
+				this._projectsReady = true;
+				this._onProjectChange(selected);
+				if (!selected) {
+					this._setMessage(options.length ? "" : "No hay consultas disponibles.");
+				}
+				return true;
 			}), lang.hitch(this, function(error) {
+				this._loadingProjects = false;
+				if (keep) {
+					// Un refresco fallido no borra lo que ya hay: se sigue con las consultas cargadas.
+					console.error("DQResults: no se pudieron refrescar los proyectos", error);
+					return false;
+				}
 				// Se reintenta la próxima vez que se abra el feature.
 				this.isLoaded = false;
-				this._setMessage("No se pudieron cargar los proyectos: " + error.message, true);
+				this._setMessage("No se pudieron cargar las consultas: " + error.message, true);
+				return false;
 			}));
 		},
 
 		// Arma el formulario con los comodines de las consultas del proyecto elegido; antes busca las listas de opciones
 		// de sus propiedades.
 		_onProjectChange: function(projectId) {
+			var entry = this._projects && this._projects[projectId];
+			// Mismo proyecto con los mismos comodines (un refresco): se dejan los campos y los resultados.
+			var fieldsKey = entry ? projectId + "|" + JSON.stringify(projectParameters(entry.queries)) : null;
+			if (fieldsKey && fieldsKey === this._fieldsKey) {
+				return;
+			}
 			this._destroyFields();
 			this._clearScreen();
-			var entry = this._projects && this._projects[projectId];
 			this.searchButton.set("disabled", true);
 			// Si el usuario cambia de proyecto mientras se buscan las listas, solo vale la última elección.
 			var request = this._fieldsRequest = (this._fieldsRequest || 0) + 1;
@@ -336,6 +380,7 @@ function(declare,
 		},
 
 		_buildFields: function(entry, parameters, choices) {
+			this._fieldsKey = this.projectField.get("value") + "|" + JSON.stringify(projectParameters(entry.queries));
 			array.forEach(parameters, lang.hitch(this, function(parameter, i) {
 				var item = domConstruct.create("div", { "class": "dqResultsSearchItem" }, this.parametersNode);
 				var widget = choices[i] ? this._createChoiceField(parameter, choices[i]) : this._createField(parameter);
@@ -351,9 +396,10 @@ function(declare,
 				this._fields.push({ parameter: parameter, widget: widget });
 			}));
 			this.searchButton.set("disabled", false);
-			var count = entry.queries.length;
-			this._setMessage(count + (count === 1 ? " consulta" : " consultas") +
-				(this._fields.length ? "; llene los campos y pulse Buscar." : " sin comodines; pulse Buscar."));
+			var note = this._fieldsNote || "";
+			this._fieldsNote = "";
+			// Sin el número de consultas: para el usuario final el proyecto es una sola consulta.
+			this._setMessage(note + (this._fields.length ? "Llene los campos y pulse Buscar." : "Pulse Buscar."));
 		},
 
 		// La región superior del BorderContainer conserva la altura con que se dibujó: al cambiar los campos o el mensaje
@@ -415,20 +461,21 @@ function(declare,
 			return this._attributeDefinitions[className];
 		},
 
-		// Lista desplegable con las opciones de la lista de P8; la primera, vacía, obliga a elegir una.
+		// Lista desplegable con las opciones de la lista de P8; la primera, vacía, obliga a elegir una (si es opcional,
+		// deja el campo sin filtro).
 		_createChoiceField: function(parameter, options) {
 			return new Select({
 				id: this.id + "_param_" + parameter.name,
-				required: true,
+				required: !parameter.optional,
 				maxHeight: 300,
 				"class": "dqResultsSearchField",
-				options: [ { label: "Seleccione…", value: "" } ].concat(options)
+				options: [ { label: parameter.optional ? "(Cualquiera)" : "Seleccione…", value: "" } ].concat(options)
 			});
 		},
 
-		// Campo del comodín según su tipo; todos son obligatorios porque todas las consultas del proyecto se ejecutan.
+		// Campo del comodín según su tipo; obligatorio salvo que el diseñador lo marcara opcional en todas las consultas.
 		_createField: function(parameter) {
-			var props = { id: this.id + "_param_" + parameter.name, required: true, "class": "dqResultsSearchField" };
+			var props = { id: this.id + "_param_" + parameter.name, required: !parameter.optional, "class": "dqResultsSearchField" };
 			switch (parameter.dataType) {
 			case "INTEGER":
 				return new NumberTextBox(lang.mixin(props, { constraints: { places: 0 } }));
@@ -437,7 +484,8 @@ function(declare,
 			case "DATETIME":
 				return new DateTextBox(props);
 			case "BOOLEAN":
-				return new Select(lang.mixin(props, { options: [ { label: "Sí", value: "true" }, { label: "No", value: "false" } ] }));
+				return new Select(lang.mixin(props, { options: (parameter.optional ? [ { label: "(Cualquiera)", value: "" } ] : [])
+					.concat([ { label: "Sí", value: "true" }, { label: "No", value: "false" } ]) }));
 			case "STRING":
 				return new ValidationTextBox(lang.mixin(props, { trim: true }));
 			default:
@@ -455,6 +503,7 @@ function(declare,
 				field.widget.destroyRecursive();
 			});
 			this._fields = [];
+			this._fieldsKey = null;
 			if (this.parametersNode) {
 				domConstruct.empty(this.parametersNode);
 			}
@@ -470,7 +519,8 @@ function(declare,
 		// Buscar: reemplaza los comodines en el CE SQL de cada consulta del proyecto y las ejecuta; los documentos llegan
 		// agrupados en las carpetas de la ruta de agrupación de cada consulta.
 		_onSearch: function() {
-			var entry = this._projects && this._projects[this.projectField.get("value")];
+			var projectId = this.projectField.get("value");
+			var entry = this._projects && this._projects[projectId];
 			if (!entry || this.searchButton.get("disabled")) {
 				return;
 			}
@@ -482,16 +532,56 @@ function(declare,
 					this._setMessage("Llene correctamente “" + this._fields[i].parameter.label + "”.", true);
 					return;
 				}
-				values[this._fields[i].parameter.name] = widget.get("value");
+				var value = widget.get("value");
+				// Opcional sin llenar: su condición no se tiene en cuenta (ver _execute).
+				if (value !== "" && value !== null && value !== undefined && !(typeof value === "number" && isNaN(value))) {
+					values[this._fields[i].parameter.name] = value;
+				}
 			}
 
+			// Las consultas se releen antes de ejecutarlas: el diseñador pudo cambiarlas después de cargar el panel.
+			var fieldsKey = this._fieldsKey;
+			this.searchButton.set("disabled", true);
+			this._setMessage("Actualizando consultas...");
+			this._loadProjects(true).then(lang.hitch(this, function() {
+				var current = this._projects[this.projectField.get("value")];
+				if (!current) {
+					this._setMessage("La consulta ya no está disponible: elija otra.", true);
+				} else if (this._fieldsKey !== fieldsKey) {
+					// Cambiaron los comodines: _onProjectChange rehízo los campos y hay que llenarlos de nuevo.
+					this._fieldsNote = "La consulta cambió. ";
+				} else {
+					this._execute(current, values);
+				}
+			}));
+		},
+
+		_execute: function(entry, values) {
 			var queries = [];
 			var failures = [];
 			array.forEach(entry.queries, function(query) {
 				try {
+					var parameters = QuerySerializer.getQueryParameters(query);
+					var cesql = query.cesql || "";
+					// Los comodines opcionales vacíos salen de la consulta: se rearma el CE SQL de la definición sin ellos
+					// (solo las consultas con definición en config tienen comodines opcionales).
+					var empty = {};
+					var hasEmpty = false;
+					array.forEach(parameters, function(parameter) {
+						if (parameter.optional && !values.hasOwnProperty(parameter.name)) {
+							empty[parameter.name] = hasEmpty = true;
+						}
+					});
+					if (hasEmpty) {
+						var definition = QuerySerializer.withoutParameters(JSON.parse(query.config), empty);
+						if (!definition.criteria.length) {
+							throw new Error("sin condiciones: llene al menos uno de sus campos.");
+						}
+						cesql = QuerySerializer.toCeSql(definition);
+					}
 					queries.push({
 						name: query.name,
-						cesql: QuerySerializer.fillParameters(query.cesql || "", QuerySerializer.getQueryParameters(query), values),
+						cesql: QuerySerializer.fillParameters(cesql, parameters, values),
 						config: query.projectQueryConfig || ""
 					});
 				} catch (e) {
@@ -499,6 +589,7 @@ function(declare,
 				}
 			});
 			if (!queries.length) {
+				this.searchButton.set("disabled", false);
 				this._showResults({ tree: [], failures: failures, truncated: [] });
 				return;
 			}
@@ -506,7 +597,7 @@ function(declare,
 			this._showLoading(true);
 			this.searchButton.set("disabled", true);
 			this._setMessage("");
-			ExecuteQueriesClient.execute(queries).then(lang.hitch(this, function(data) {
+			ExecuteQueriesClient.execute(entry.project.id, queries).then(lang.hitch(this, function(data) {
 				this._showLoading(false);
 				this.searchButton.set("disabled", false);
 				data.failures = failures.concat(data.failures || []);
@@ -657,8 +748,8 @@ function(declare,
 		/**
 		 * Propiedades del documento en el grid y el documento en el visor: con bookmark.jsp de ICN o, si está en S3
 		 * (file_key y storage_name), su contenido en base64 decodificado en el navegador (DocumentPropertiesService lo
-		 * descarga, como /portalUpApp/api/documents/properties de la consulta general). Si file_key es multivalor, el
-		 * servidor lo compone en un PDF y el visor abre su URL prefirmada; si la composición tarda más que el timeout, se
+		 * descarga, como /portalUpApp/api/documents/properties de la consulta general). Si tiene file_key_multivalue, el
+		 * servidor lo compone en un PDF y lo devuelve en base64 como los de file_key; si la composición tarda más que el timeout, se
 		 * avisa al usuario y se espera en segundo plano (_watchComposition). name es el nombre del documento en el árbol.
 		 */
 		getDocumentProperties: function(doc, name) {
@@ -685,11 +776,11 @@ function(declare,
 				if (waiting && !data.composePending) {
 					this._endComposition(doc.objId);
 				}
+				// Nombre del archivo que descarga el visor (_onDownload).
+				this._documentName = title || name || "documento";
 				if (!data.s3) {
 					// releasedId: se eligió la versión 1 y la serie ya tiene la 2 (el PDF compuesto, con otro Id).
 					this._showIcnViewer(data.releasedId ? lang.mixin({}, doc, { objId: data.releasedId }) : doc);
-				} else if (data.composed) {
-					this._showComposedViewer(data.composed.url);
 				} else if (data.file) {
 					try {
 						this.showViewerBase64(data.file, data.mimeType || this.getMimeType(title) || "application/pdf");
@@ -712,13 +803,6 @@ function(declare,
 				console.error("DQResults: error consultando propiedades", error);
 				this._showAlert("No se pudieron consultar las propiedades del documento: " + error.message);
 			}));
-		},
-
-		// PDF compuesto en S3: la URL prefirmada ya responde application/pdf inline y vence en minutos, así que se
-		// abre de inmediato y no se guarda (la CSP de ICN permite https:).
-		_showComposedViewer: function(url) {
-			this._clearViewer();
-			domConstruct.create("iframe", { src: url, "class": "dqResultsViewerFrame" }, this.viewerNode);
 		},
 
 		/**
@@ -845,12 +929,12 @@ function(declare,
 
 		_showIcnViewer: function(doc) {
 			this._clearViewer();
-			domConstruct.create("iframe", {
-				src: "/navigator/bookmark.jsp?desktop=" + encodeURIComponent(VIEWER_DESKTOP) +
-					"&feature=BookmarkLayout&repositoryId=" + encodeURIComponent(doc.objectStoreName) +
-					"&repositoryType=p8&docid=" + encodeURIComponent(doc.objId) + "&embedded=true",
-				"class": "dqResultsViewerFrame"
-			}, this.viewerNode);
+			var url = "/navigator/bookmark.jsp?desktop=" + encodeURIComponent(VIEWER_DESKTOP) +
+				"&feature=BookmarkLayout&repositoryId=" + encodeURIComponent(doc.objectStoreName) +
+				"&repositoryType=p8&docid=" + encodeURIComponent(doc.objId) + "&embedded=true";
+			domConstruct.create("iframe", { src: url, "class": "dqResultsViewerFrame" }, this.viewerNode);
+			this._setDetachSource(url);
+			this._setDownloadSource(doc);
 		},
 
 		/**
@@ -863,6 +947,8 @@ function(declare,
 			var bytes = base64ToBytes(base64Data);
 
 			if (mimeType === "image/tiff" || mimeType === "image/tif") {
+				// Se descarga el TIFF original (todas sus páginas), no el PNG que se dibuja.
+				this._setDownloadSource(new Blob([ bytes ], { type: mimeType }));
 				var UTIF = window.UTIF;
 				var ifds = UTIF.decode(bytes);
 				UTIF.decodeImage(bytes, ifds[0]); // Solo la primera página.
@@ -870,10 +956,19 @@ function(declare,
 				var canvas = domConstruct.create("canvas", { width: ifds[0].width, height: ifds[0].height }, this.viewerNode);
 				canvas.getContext("2d").putImageData(
 					new ImageData(new Uint8ClampedArray(rgba), ifds[0].width, ifds[0].height), 0, 0);
+				// El navegador no muestra TIFF: la pestaña nueva recibe la página como PNG.
+				canvas.toBlob(lang.hitch(this, function(png) {
+					if (png && canvas.parentNode) { // Sin parentNode, ya se eligió otro documento.
+						this._setDetachSource(png);
+					}
+				}), "image/png");
 				return;
 			}
 
-			this._viewerUrl = URL.createObjectURL(new Blob([ bytes ], { type: mimeType }));
+			var blob = new Blob([ bytes ], { type: mimeType });
+			this._setDetachSource(blob);
+			this._setDownloadSource(blob);
+			this._viewerUrl = URL.createObjectURL(blob);
 			if (mimeType === "application/pdf") {
 				domConstruct.create("iframe", { src: this._viewerUrl, "class": "dqResultsViewerFrame" }, this.viewerNode);
 			} else {
@@ -883,7 +978,77 @@ function(declare,
 
 		_clearViewer: function() {
 			this._revokeViewerUrl();
+			this._setDetachSource(null);
+			this._setDownloadSource(null);
 			domConstruct.empty(this.viewerNode);
+		},
+
+		// source: URL de bookmark.jsp o Blob con el contenido del documento que muestra el visor; null si no hay.
+		_setDetachSource: function(source) {
+			this._detachSource = source;
+			this.detachButton.style.display = source ? "" : "none";
+		},
+
+		// source: Blob con el contenido (S3) o el documento de FileNet ({ objectStoreName, objId }) del visor; null si no hay.
+		_setDownloadSource: function(source) {
+			this._downloadSource = source;
+			this.downloadButton.style.display = source ? "" : "none";
+		},
+
+		_onDownload: function() {
+			var source = this._downloadSource;
+			if (!source) {
+				return;
+			}
+			if (!(source instanceof Blob)) {
+				// FileNet: la acción "Descargar" de ICN (actionDownload, verificada en 3.0.10); los errores los muestra ICN.
+				var repository = Desktop.getRepository(source.objectStoreName);
+				if (!repository) {
+					this._showAlert("El repositorio " + source.objectStoreName + " no está en el escritorio.");
+					return;
+				}
+				repository.retrieveItem(source.objId, function(item) {
+					Desktop.getActionsHandler().actionDownload(repository, [ item ]);
+				});
+				return;
+			}
+			var name = this._documentName || "documento";
+			if (!/\.[A-Za-z0-9]+$/.test(name)) {
+				name += "." + (source.type.split("/")[1] || "bin");
+			}
+			var url = URL.createObjectURL(source);
+			var link = domConstruct.create("a", { href: url, download: name, style: "display:none" }, document.body);
+			link.click();
+			domConstruct.destroy(link);
+			// Revocarla en el mismo momento cancela la descarga en algunos navegadores.
+			setTimeout(function() {
+				URL.revokeObjectURL(url);
+			}, 60000);
+		},
+
+		_onDetach: function() {
+			var url = this._detachSource;
+			if (!url) {
+				return;
+			}
+			if (typeof url !== "string") {
+				// blob: propio: _clearViewer revoca el del visor en cuanto se elige otro documento.
+				this._revokeDetachedUrl();
+				url = this._detachedUrl = URL.createObjectURL(url);
+			}
+			var win = window.open(url, DETACHED_WINDOW);
+			if (win) {
+				win.focus();
+			} else {
+				this._showAlert("El navegador bloqueó la pestaña nueva. Permita las ventanas emergentes de este sitio.");
+			}
+		},
+
+		_revokeDetachedUrl: function() {
+			if (this._detachedUrl) {
+				URL.revokeObjectURL(this._detachedUrl);
+				this._detachedUrl = null;
+			}
 		},
 
 		_revokeViewerUrl: function() {

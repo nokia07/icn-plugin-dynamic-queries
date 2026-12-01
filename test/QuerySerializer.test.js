@@ -273,4 +273,19 @@ assert.deepStrictEqual(S.getWildcards(r.definition), st.parameters);
 assert.deepStrictEqual(S.sortParameters([{ name: "x" }, { name: "y", order: 3 }, { name: "z" }, { name: "w", order: 1 }]).map(p => p.name), ["w", "y", "x", "z"]);
 st.parameters = { "A#1": { name: "A", order: 1.5 } };
 assert.ok(/debe ser un entero mayor que 0/.test(S.build(st).errors[0]));
-console.log("OK: 21 casos (config del ejemplo: " + size + " caracteres)");
+// 20. Comodín opcional: se guarda, se conserva al reabrir y, vacío, su condición (y el grupo que queda vacío) sale
+// del CE SQL
+st = base();
+st.criteria = [c("A", "xs:string", "EQUAL", ["a"]), { anded: false, criteria: [c("B", "xs:string", "EQUAL", ["b"])] }];
+st.parameters = { "A#1": { name: "A", order: 1 }, "B#1": { name: "B", order: 2, optional: true } };
+r = S.build(st);
+assert.deepStrictEqual(r.errors, []);
+assert.strictEqual(r.definition.criteria[1].criteria[0].parameterOptional, true);
+assert.ok(!("parameterOptional" in r.definition.criteria[0]));
+assert.deepStrictEqual(S.getWildcards(r.definition), st.parameters);
+assert.deepStrictEqual(S.getQueryParameters({ config: JSON.stringify(r.definition) }).map(p => [p.name, !!p.optional]), [["A", false], ["B", true]]);
+const pruned = S.withoutParameters(r.definition, { B: true });
+assert.strictEqual(pruned.criteria.length, 1);
+assert.strictEqual(r.definition.criteria.length, 2);
+assert.ok(!/#B/.test(S.toCeSql(pruned)) && /#A/.test(S.toCeSql(pruned)));
+console.log("OK: 22 casos (config del ejemplo: " + size + " caracteres)");
